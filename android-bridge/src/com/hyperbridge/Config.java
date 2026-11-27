@@ -27,6 +27,7 @@ final class Config {
     boolean captureHome = true;    // capture the launcher/home screen too
     boolean vsyncSync = false;     // pace captures on display refreshes (false = plain timer)
     int changeThreshold = 2;       // a frame counts as changed if any channel moves more than this (noise)
+    String arbiterHost = "";       // tvled host; empty = the HyperHDR host
     int arbiterPort = 80;          // tvled arbiter on the HyperHDR host; TV state is reported there (0 = off)
     Set<String> overlayPackages = new HashSet<>(Arrays.asList(
             "com.android.tv.settings", "com.google.android.katniss",
@@ -63,6 +64,7 @@ final class Config {
         vsyncSync = b(p, "vsync_sync", vsyncSync);
         changeThreshold = Math.max(0, Math.min(64, i(p, "change_threshold", changeThreshold)));
         arbiterPort = i(p, "arbiter_port", arbiterPort);
+        arbiterHost = p.getProperty("arbiter_host", "").trim();
         String ov = p.getProperty("overlay_packages");
         String tip = p.getProperty("tv_input_packages");
         if (tip != null) { tvInputPackages.clear(); for (String s : tip.split(",")) if (!s.trim().isEmpty()) tvInputPackages.add(s.trim()); }

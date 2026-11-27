@@ -1,6 +1,7 @@
 # Installation guide
 
-Three parts: the **arbiter** (tvled) on the machine running HyperHDR, a few **HyperHDR** settings, and the
+Three parts: the **arbiter** (tvled), normally on the machine running HyperHDR (it can run elsewhere, see
+`arbiter_host` and `hyperhdr_json`), a few **HyperHDR** settings, and the
 **bridge** on the TV. Paths below are from the development setup (LibreELEC, where `/storage` is the writable
 area); on any other Linux machine use any folder and adjust the paths in `tvled.service`.
 
@@ -43,6 +44,7 @@ Create `/storage/.config/tvled/config.json` with any of these (shown with their 
 | `name`, `ambi_name` | Names Alexa uses for the two lights |
 | `led_api` | `"wled"` if your LED controller has a WLED-style API (WLED, Hyperk): enables ambilight brightness and a hard off. `"none"` for any other HyperHDR device |
 | `led_host` | Address of that controller |
+| `hyperhdr_json` | HyperHDR's JSON-RPC URL (default `http://127.0.0.1:8090/json-rpc`); change it if tvled runs on another machine |
 | `default_colour` | Colour for "tvled on" before you have ever picked one |
 | `default_bri` | Normal strip brightness, 0-255 |
 | `colour_prio` | HyperHDR priority for Alexa colours (must beat the TV's 150 and the capture card's 240) |
@@ -95,6 +97,7 @@ Every push also builds the module on GitHub Actions; you can download the zip fr
 | `kodi_hdmi_port` | `1` | The TV's HDMI input whose source your capture card also sees (any device, not just Kodi) |
 | `tv_input_packages` | `com.mediatek.wwtv.tvcenter` | The TV app that shows HDMI inputs (differs per TV brand) |
 | `capture_home` | `true` | Also light up from the launcher / home screen |
+| `arbiter_host` | *(empty)* | Where tvled runs, if not on the HyperHDR machine. tvled then needs `hyperhdr_json` pointing at HyperHDR |
 
 Status: `/dev/hyperhdr-bridge/status.txt` on the TV (kept in RAM, as is the log), or the module's **Action**
 button in the Magisk app.

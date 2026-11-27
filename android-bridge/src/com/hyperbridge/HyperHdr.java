@@ -104,7 +104,7 @@ final class HyperHdr {
 
     /** Report the TV state to the tvled arbiter (same host as HyperHDR). Short timeouts; never blocks long. */
     boolean reportState(String state) {
-        String h = host;
+        String h = cfg.arbiterHost.isEmpty() ? host : cfg.arbiterHost;   // default: tvled runs with HyperHDR
         if (h == null || cfg.arbiterPort <= 0) return false;
         HttpURLConnection c = null;
         try {

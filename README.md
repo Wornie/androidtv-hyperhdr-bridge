@@ -114,7 +114,8 @@ confirmed via JSON-RPC). Magisk app -> module **Action**: rediscover + status.
 | 30 fps (default) | 0 | ~29 % |
 
 Captures are 64x36, GPU-downscaled by SurfaceFlinger; unchanged frames are skipped (5 fps when static). The
-bridge runs at `nice 19`. Display-synced capture (`vsync_sync`) and a mirror virtual display were evaluated: the
+bridge runs at the lowest CPU priority (`nice 19`, capture thread at Android's lowest thread priority), so
+playback and the UI always get the CPU first. Display-synced capture (`vsync_sync`) and a mirror virtual display were evaluated: the
 first cost more for no visible gain, the second dropped display frames (it composes inside the frame loop).
 HDMI inputs are on a hardware video plane and cannot be captured, hence the USB capture card for HDMI sources.
 

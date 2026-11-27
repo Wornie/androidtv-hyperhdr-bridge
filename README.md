@@ -10,13 +10,27 @@ Ambilight-style bias lighting for a **rooted Android TV** and a **LibreELEC/Kodi
 - **Alexa** sees two lights: `tvled` (a static colour) and `ambilight` (follow the TV, with brightness), via an
   emulated Philips Hue bridge on your LAN. Echo devices find them with "Alexa, discover devices".
 
-```
-Android TV (root, Magisk module)                 LibreELEC box                                   LED strip
- android-bridge: 64x36 frames, prio 150 ---->  HyperHDR :19400 (flatbuffers)   ---(any HyperHDR device)--->  LEDs
-                 TV state every 2 s ---------> tvled arbiter :80 --componentstate / colour---> HyperHDR :8090
-                 <-- {"stream": true|false}         |
-Echo devices ---- Hue v1 (SSDP + HTTP :80) ---> tvled           --on / brightness (optional)---> WLED-style controller
-                                                USB capture card (HDMI splitter -> Kodi picture, prio 240)
+```mermaid
+flowchart LR
+    subgraph TV["Android TV (rooted, Magisk)"]
+        B["android-bridge<br/>64x36 screen capture"]
+    end
+    subgraph BOX["LibreELEC box"]
+        H["HyperHDR"]
+        T["tvled arbiter<br/>+ Hue emulation"]
+        U["USB capture card<br/>(HDMI / Kodi)"]
+    end
+    E["Amazon Echo"]
+    L["LED controller + strip"]
+
+    B -- "frames, priority 150" --> H
+    B -- "TV state every 2 s" --> T
+    T -. "stream on/off" .-> B
+    U -- "priority 240" --> H
+    E -- "Hue v1: tvled, ambilight" --> T
+    T -- "LED output on/off, Alexa colour" --> H
+    T -. "brightness, on/off (WLED API, optional)" .-> L
+    H -- "any HyperHDR LED device" --> L
 ```
 
 ## How the strip decides what to show (tvled)

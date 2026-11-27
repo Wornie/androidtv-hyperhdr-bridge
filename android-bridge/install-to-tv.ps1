@@ -12,5 +12,5 @@ adb -s $Tv push $zip.FullName "/data/local/tmp/$($zip.Name)" | Out-Host
 $cmd = "magisk --install-module /data/local/tmp/$($zip.Name) && rm -f /data/local/tmp/$($zip.Name) && " +
        "cp /data/adb/modules_update/hyperhdr-bridge/* /data/adb/modules/hyperhdr-bridge/ 2>/dev/null; " +
        "for p in `$(pidof app_process); do grep -q hyperbridge /proc/`$p/cmdline 2>/dev/null && kill `$p; done; " +
-       "sleep 8; tail -n 4 /data/adb/hyperhdr-bridge/bridge.log"
+       "sleep 8; tail -n 4 /dev/hyperhdr-bridge/bridge.log"
 adb -s $Tv shell "su -c '$cmd'" | Out-Host

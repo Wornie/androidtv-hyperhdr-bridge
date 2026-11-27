@@ -1,5 +1,7 @@
 # androidtv-hyperhdr-bridge
 
+[![CI](https://github.com/Wornie/androidtv-hyperhdr-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/Wornie/androidtv-hyperhdr-bridge/actions/workflows/ci.yml)
+
 Ambilight-style bias lighting for a **rooted Android TV** and a **LibreELEC/Kodi box**, driven by
 [HyperHDR](https://github.com/awawa-dev/HyperHDR), with local **Amazon Alexa** control (no skill, no cloud).
 
@@ -75,8 +77,11 @@ systemctl daemon-reload && systemctl enable --now tvled
 Optional `/storage/.config/tvled/config.json` (any subset):
 ```json
 {"name": "tvled", "ambi_name": "ambilight", "led_api": "wled", "led_host": "hyperk.local",
- "default_colour": [167, 80, 0], "default_bri": 124, "colour_prio": 20, "hyperhdr_gamma": 1.5}
+ "default_colour": [167, 80, 0], "default_bri": 124, "colour_prio": 20, "hyperhdr_gamma": 1.5,
+ "tv_ip": "192.168.1.60"}
 ```
+`tv_ip` restricts TV-state reports to the TV; without it, the first reporter after each start is pinned.
+Like any Hue bridge, the Alexa side has no authentication: anything on your LAN can control the lights.
 Then:
 - check it is running: `curl http://BOX_IP/tvled` (replace `BOX_IP` with the box's address)
 - watch the log: `tail -f /run/tvled.log`
@@ -102,7 +107,8 @@ Install over ADB (Windows PowerShell): `.\install-to-tv.ps1 -Tv <tv-ip>:5555`, o
 The script also copies the files into the live module folder (Magisk otherwise activates updates at reboot).
 
 Config: `/data/adb/hyperhdr-bridge/config.properties` (defaults in `module/config.default.properties`, re-read
-automatically). HyperHDR is found automatically (`host=auto`: cached address, then a /24 scan for port 19400
+automatically). Status and log are kept in RAM (`/dev/hyperhdr-bridge/status.txt`, `bridge.log`) so nothing is
+written to flash periodically. HyperHDR is found automatically (`host=auto`: cached address, then a /24 scan for port 19400
 confirmed via JSON-RPC). Magisk app -> module **Action**: rediscover + status.
 
 ## Performance (measured on the development TV, SmartTube playing)
@@ -114,10 +120,14 @@ confirmed via JSON-RPC). Magisk app -> module **Action**: rediscover + status.
 | 30 fps (default) | 0 | ~29 % |
 
 Captures are 64x36, GPU-downscaled by SurfaceFlinger; unchanged frames are skipped (5 fps when static). The
-bridge runs at the lowest CPU priority (`nice 19`, capture thread at Android's lowest thread priority), so
+bridge is told about app switches by Android (no polling of the front app), and runs at the lowest CPU priority (`nice 19`, capture thread at Android's lowest thread priority), so
 playback and the UI always get the CPU first. Display-synced capture (`vsync_sync`) and a mirror virtual display were evaluated: the
 first cost more for no visible gain, the second dropped display frames (it composes inside the frame loop).
 HDMI inputs are on a hardware video plane and cannot be captured, hence the USB capture card for HDMI sources.
+
+## Tests
+`python -m unittest discover -s tests -v` covers the tvled rules (no network needed). GitHub Actions runs the
+tests and builds the Magisk module on every push (artifact: `hyperhdr-bridge-module`).
 
 ## Tools
 - `tools/set_hyperhdr_setting.py <type> <key> <json>`: change one HyperHDR setting offline, safely.

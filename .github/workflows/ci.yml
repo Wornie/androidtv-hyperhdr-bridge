@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tvled:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Byte-compile Python
+        run: python -m py_compile libreelec/tvled.py tools/*.py android-bridge/tools/mkzip.py
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+
+  android-bridge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch d8 (r8 from Google Maven)
+        run: curl -fsSL -o r8.jar https://dl.google.com/android/maven2/com/android/tools/r8/8.5.35/r8-8.5.35.jar
+      - name: Build Magisk module
+        run: cd android-bridge && R8_JAR=../r8.jar sh build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hyperhdr-bridge-module
+          path: android-bridge/build/hyperhdr-bridge-*.zip

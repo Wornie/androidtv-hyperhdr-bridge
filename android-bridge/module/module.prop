@@ -1,6 +1,6 @@
 id=hyperhdr-bridge
 name=HyperHDR Bridge (Android TV ambilight)
-version=1.3.0
-versionCode=9
+version=1.4.0
+versionCode=10
 author=Wornie
 description=Streams a tiny capture of Android apps (SmartTube etc.) to HyperHDR and makes HyperHDR's Kodi capture card / LED output follow the TV's current input and power state. Config: /data/adb/hyperhdr-bridge/config.properties. Action button: status + rediscover.

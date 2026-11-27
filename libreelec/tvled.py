@@ -38,6 +38,9 @@ PENDING_ON_S = 10
 COLOUR_PRIO = 20                    # HyperHDR priority for Alexa colours (above TV bridge 150 and USB capture 240)
 HYPERHDR_GAMMA = 1.5                # HyperHDR's configured gamma; Alexa colours get the rest of a 2.2 total
 TARGET_GAMMA = 2.2
+TV_IP = None                        # only accept /tvstate from this address; None = pin the first reporter per run
+STARTUP_GRACE = 5                   # seconds after start before "no report yet" counts as TV off
+LED_POLL = 30                       # seconds between reads of the controller's state (also re-read after changes)
 
 
 def load_config():
@@ -75,6 +78,7 @@ class S:
     colour_on = False              # tvled device on (static colour)
     ambi_on = True                 # ambilight device on (follow the TV)
     ambi_bri = None                # Alexa brightness for ambilight (None = default)
+    tv_ip = None                   # pinned TV reporter (see TV_IP)
     pending_on_until = 0.0         # tvled reports "on" until then after a plain "on" during ambilight
     colour = list(DEFAULT_COLOUR)  # current/last Alexa colour, perceptual RGB (persisted)
     colour_white = False           # colour came from a white temperature (no extra gamma: HyperHDR RGBW mixes it)
@@ -119,8 +123,13 @@ def tv_transition(now_on):
     log("TV %s -> %s (Alexa settings reset)" % ("ON" if now_on else "OFF", mode()))
 
 
+STARTED = time.time()
+
+
 def tick_tv():
     with lock:
+        if in_startup_grace():
+            return                       # just started: wait for the bridge's first report before deciding
         fresh = time.time() - S.tv_seen < TV_STALE
         on = fresh and S.tv_state in ("ANDROID", "KODI", "OTHER_INPUT")
         if on != S.tv_on:
@@ -270,7 +279,7 @@ def hyperhdr_info():
     return http_json(HYPERHDR_JSON, {"command": "serverinfo"})["info"]
 
 
-def reconcile():
+def _reconcile_once():
     """Compare desired vs actual and send only what differs. Desired state is re-read right before each
     write, so a slow HyperHDR/Hyperk reply can never make us act on a mode that has since changed."""
     try:
@@ -295,6 +304,7 @@ def reconcile():
                 want = desired()[0][name]
                 if comps_now.get(name) is not None and comps_now[name] != want:
                     hyperhdr_set(name, want)
+                    _led_cache["t"] = 0           # HyperHDR's driver changes the controller's on/bri itself
 
         # colour first when the output stays/goes on (no gap); output off first when switching off
         if desired()[0]["LEDDEVICE"]:
@@ -306,21 +316,53 @@ def reconcile():
     if LED_API != "wled":
         return                                    # generic HyperHDR device: no controller-level on/brightness
     try:
-        cur = hyperk_state()
+        now = time.time()
+        if _led_cache["state"] is None or now - _led_cache["t"] > LED_POLL:
+            if _led_cache["t"] == 0:
+                time.sleep(0.3)                  # let HyperHDR's own controller writes land first
+            _led_cache["state"], _led_cache["t"] = hyperk_state(), time.time()
+        cur = _led_cache["state"]
         hk = desired()[1]
         diff = {}
         if cur["on"] != hk["on"]: diff["on"] = hk["on"]
         if "bri" in hk and cur["bri"] != hk["bri"]: diff["bri"] = hk["bri"]
         if diff and desired()[1] == hk:
             hyperk_set(diff)
+            cur.update(diff)
     except Exception as e:
+        _led_cache["state"] = None
         log("Hyperk unreachable: %s" % e)
+
+
+_led_cache = {"state": None, "t": 0.0}       # controller state, read every LED_POLL s or after changes
+_rec_lock = threading.Lock()
+_rec_dirty = threading.Event()
+
+
+def reconcile():
+    """Single-flight: only one pass runs at a time; requests made meanwhile trigger one more pass
+    (Alexa commands and the 2 s loop used to overlap and send duplicate writes)."""
+    _rec_dirty.set()
+    while _rec_dirty.is_set():
+        if not _rec_lock.acquire(blocking=False):
+            return                       # the running pass will see the flag and go again
+        try:
+            while _rec_dirty.is_set():
+                _rec_dirty.clear()
+                _reconcile_once()
+        finally:
+            _rec_lock.release()          # loop re-checks: a request that arrived during release is not lost
+
+
+def in_startup_grace():
+    return S.tv_seen == 0 and time.time() - STARTED < STARTUP_GRACE
 
 
 def control_loop():
     while True:
         tick_tv()
-        reconcile()
+        if not in_startup_grace():       # don't touch outputs until we know the TV's state (no restart blackout)
+            reconcile()
         time.sleep(2)
 
 
@@ -464,6 +506,17 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api":
             self.body()
         if p == "/tvstate":                       # from the TV bridge
+            ip = self.client_address[0].replace("::ffff:", "")
+            with lock:
+                if TV_IP is None and S.tv_ip and S.tv_ip != ip and time.time() - S.tv_seen > 4 * TV_STALE:
+                    S.tv_ip = None               # pinned TV silent for a minute: it may have a new address
+                allowed = TV_IP or S.tv_ip or ip
+                if S.tv_ip is None and TV_IP is None:
+                    S.tv_ip = ip
+                    log("TV reporter pinned to %s for this run" % ip)
+            if ip != allowed:
+                log("rejected /tvstate from %s (expected %s)" % (ip, allowed))
+                return self.send(403, '{"ok":false}')
             st = self.body().get("state", "")
             with lock:
                 S.tv_state, S.tv_seen = st, time.time()

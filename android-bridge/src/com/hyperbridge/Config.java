@@ -12,6 +12,8 @@ final class Config {
     static final String DIR = "/data/adb/hyperhdr-bridge";
     static final File FILE = new File(DIR, "config.properties");
     static final File CACHE = new File(DIR, "host.cache");
+    /** Status, log and flag files live in RAM (tmpfs): this TV's eMMC is worn, so nothing periodic goes to flash. */
+    static final String RUN_DIR = "/dev/hyperhdr-bridge";
 
     String host = "auto";          // "auto", or host/IP (comma-separated list allowed)
     int flatPort = 19400;          // HyperHDR flatbuffers server
@@ -24,7 +26,7 @@ final class Config {
     int kodiHdmiPort = 1;          // TV HDMI port the Kodi box (capture card source) is on
     boolean captureHome = true;    // capture the launcher/home screen too
     boolean vsyncSync = false;     // pace captures on display refreshes (false = plain timer)
-    boolean controlGrabber = false;// legacy: bridge switches HyperHDR components itself (the tvled arbiter does this now)
+    int changeThreshold = 2;       // a frame counts as changed if any channel moves more than this (noise)
     int arbiterPort = 80;          // tvled arbiter on the HyperHDR host; TV state is reported there (0 = off)
     Set<String> overlayPackages = new HashSet<>(Arrays.asList(
             "com.android.tv.settings", "com.google.android.katniss",
@@ -59,7 +61,7 @@ final class Config {
         kodiHdmiPort = i(p, "kodi_hdmi_port", kodiHdmiPort);
         captureHome = b(p, "capture_home", captureHome);
         vsyncSync = b(p, "vsync_sync", vsyncSync);
-        controlGrabber = b(p, "control_grabber", controlGrabber);
+        changeThreshold = Math.max(0, Math.min(64, i(p, "change_threshold", changeThreshold)));
         arbiterPort = i(p, "arbiter_port", arbiterPort);
         String ov = p.getProperty("overlay_packages");
         String tip = p.getProperty("tv_input_packages");
@@ -68,7 +70,7 @@ final class Config {
         if (hp != null) { homePackages.clear(); for (String s : hp.split(",")) if (!s.trim().isEmpty()) homePackages.add(s.trim()); }
         if (ov != null) { overlayPackages.clear(); for (String s : ov.split(",")) if (!s.trim().isEmpty()) overlayPackages.add(s.trim()); }
         Log.i("config loaded: host=" + host + " priority=" + priority + " " + width + "x" + height + " fps=" + fps + "/" + idleFps
-                + " kodiPort=" + kodiHdmiPort + " captureHome=" + captureHome + " vsync=" + vsyncSync + " controlGrabber=" + controlGrabber + " arbiterPort=" + arbiterPort);
+                + " kodiPort=" + kodiHdmiPort + " captureHome=" + captureHome + " vsync=" + vsyncSync + " changeThreshold=" + changeThreshold + " arbiterPort=" + arbiterPort);
         return true;
     }
 

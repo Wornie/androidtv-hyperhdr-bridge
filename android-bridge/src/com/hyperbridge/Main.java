@@ -25,8 +25,8 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class Main {
     enum State { STARTING, ANDROID, KODI, OTHER_INPUT, SCREEN_OFF }
 
-    private static final File REDISCOVER = new File(Config.DIR, "rediscover");
-    private static final File STATUS = new File(Config.DIR, "status.txt");
+    private static final File REDISCOVER = new File(Config.RUN_DIR, "rediscover");
+    private static final File STATUS = new File(Config.RUN_DIR, "status.txt");
     /** Each frame stays valid this long; the 2 s keep-alive renews it. A dead bridge lapses within this time. */
     private static final int FRAME_DURATION_MS = 3000;
 
@@ -41,6 +41,8 @@ public final class Main {
     private volatile String timing = "";
     private volatile long lostCaptures;
     private volatile boolean arbiterOk;
+    private volatile boolean focusDirty = true, taskEvents = true;
+    private long lastFocusQuery;
     /** Strong reference to the in-flight capture listener (see capture()). */
     private volatile Object pendingListener;
     /** Captures take ~13-15 ms (worst seen 56 ms). SurfaceFlinger silently drops ~1 in 3000 requests
@@ -57,11 +59,23 @@ public final class Main {
     }
 
     private void run() throws Exception {
+        new File(Config.RUN_DIR).mkdirs();
         Log.i("hyperhdr-bridge starting (pid " + android.os.Process.myPid() + ")");
         atm = IActivityTaskManager.Stub.asInterface(ServiceManager.getService("activity_task"));
         power = IPowerManager.Stub.asInterface(ServiceManager.getService("power"));
         hdmi = IHdmiControlService.Stub.asInterface(ServiceManager.getService("hdmi_control"));
         wm = IWindowManager.Stub.asInterface(ServiceManager.getService("window"));
+        try {   // be told when the front app changes instead of asking the system several times a second
+            atm.registerTaskStackListener(new android.app.TaskStackListener() {
+                @Override public void onTaskStackChanged() { focusDirty = true; }
+                @Override public void onTaskFocusChanged(int id, boolean f) { focusDirty = true; }
+                @Override public void onTaskMovedToFront(int id) { focusDirty = true; }
+            });
+            Log.i("task change notifications registered");
+        } catch (Throwable t) {
+            taskEvents = false;
+            Log.w("task change notifications unavailable (" + t + "), polling the front app");
+        }
 
         // No shutdown hook: ART does not run Java shutdown hooks on SIGTERM. If the bridge dies, its frames
         // expire after FRAME_DURATION_MS and the LibreELEC watchdog sees the lease connection vanish.
@@ -70,22 +84,17 @@ public final class Main {
         cap.setDaemon(true);
         cap.start();
 
-        long lastAssert = 0, lastStatus = 0, lastReport = 0;
+        long lastStatus = 0, lastReport = 0;
         State reportedState = null;
         while (true) {
             try {
                 cfg.reloadIfChanged();
-                if (REDISCOVER.exists()) { REDISCOVER.delete(); hyper.forceRediscover(); Log.i("rediscovery requested"); lastAssert = 0; }
+                if (REDISCOVER.exists()) { REDISCOVER.delete(); hyper.forceRediscover(); Log.i("rediscovery requested"); }
                 State want = decide();
                 long now = System.currentTimeMillis();
                 if (want != state) {
                     Log.i("state " + state + " -> " + want + " (focus " + lastPkg + ")");
                     state = want;
-                    applyComponents(want);
-                    lastAssert = now;
-                } else if (now - lastAssert > 60_000) {        // periodic re-assert (HyperHDR restart, watchdog, ...)
-                    applyComponents(want);
-                    lastAssert = now;
                 }
                 if (want != reportedState || now - lastReport > 2_000) {   // TV state -> tvled arbiter
                     arbiterOk = hyper.reportState(want.name());
@@ -103,10 +112,15 @@ public final class Main {
     /** What should drive the LEDs right now? */
     private State decide() throws Exception {
         if (!power.isInteractive()) return State.SCREEN_OFF;
-        ActivityTaskManager.RootTaskInfo ti = atm.getFocusedRootTaskInfo();
-        ComponentName top = ti == null ? null : ti.topActivity;
-        String pkg = top == null ? "" : top.getPackageName();
-        lastPkg = pkg;
+        long now = System.currentTimeMillis();
+        if (!taskEvents || focusDirty || now - lastFocusQuery > 5_000) {   // notification, or 5 s safety net
+            focusDirty = false;
+            lastFocusQuery = now;
+            ActivityTaskManager.RootTaskInfo ti = atm.getFocusedRootTaskInfo();
+            ComponentName top = ti == null ? null : ti.topActivity;
+            lastPkg = top == null ? "" : top.getPackageName();
+        }
+        String pkg = lastPkg;
         if (cfg.overlayPackages.contains(pkg) && state != State.STARTING) return state;   // menus over the picture: keep
         if (cfg.tvInputPackages.contains(pkg)) {
             int port = activeHdmiPort();
@@ -125,18 +139,6 @@ public final class Main {
         } catch (Exception e) { return 0; }
     }
 
-
-    private void applyComponents(State s) {
-        if (!cfg.controlGrabber) return;
-        switch (s) {
-            // ensureComponent only sends when HyperHDR's actual state differs (no blind re-sends)
-            case ANDROID:     hyper.ensureComponent("VIDEOGRABBER", false); hyper.ensureComponent("LEDDEVICE", true);  break;
-            case KODI:        hyper.ensureComponent("VIDEOGRABBER", true);  hyper.ensureComponent("LEDDEVICE", true);  break;
-            case OTHER_INPUT:
-            case SCREEN_OFF:  hyper.ensureComponent("VIDEOGRABBER", false); hyper.ensureComponent("LEDDEVICE", false); break;
-            default: break;
-        }
-    }
 
     // ------------------------------------------------------------------ capture
 
@@ -184,15 +186,19 @@ public final class Main {
                 }
                 bmp.getPixels(px, 0, w, 0, 0, w, h);
                 bmp.recycle();
+                // "changed" = any channel moved more than change_threshold since the last SENT frame, so
+                // capture noise on a static picture is not sent, while slow drifts still accumulate and go out
                 boolean changed = false;
+                int thr = cfg.changeThreshold;
                 byte[] f = msg.frame; int o = msg.pixelOffset;
                 for (int i = 0, j = 0; i < px.length; i++, j += 3) {
                     int p = px[i];
-                    byte r = (byte) (p >> 16), g = (byte) (p >> 8), b = (byte) p;
-                    if (!changed && (prev[j] != r || prev[j + 1] != g || prev[j + 2] != b)) changed = true;
-                    prev[j] = r; prev[j + 1] = g; prev[j + 2] = b;
-                    f[o + j] = r; f[o + j + 1] = g; f[o + j + 2] = b;
+                    int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
+                    if (!changed && (Math.abs(r - (prev[j] & 255)) > thr || Math.abs(g - (prev[j + 1] & 255)) > thr
+                            || Math.abs(b - (prev[j + 2] & 255)) > thr)) changed = true;
+                    f[o + j] = (byte) r; f[o + j + 1] = (byte) g; f[o + j + 2] = (byte) b;
                 }
+                if (changed) System.arraycopy(f, o, prev, 0, prev.length);
                 long nowMs = System.currentTimeMillis();
                 sameCount = changed ? 0 : sameCount + 1;
                 if (changed || nowMs - lastSend > 2000) {      // unchanged frames: only a 2 s keep-alive
@@ -219,9 +225,15 @@ public final class Main {
         }
     }
 
+    private ScreenCapture.CaptureArgs args;
+    private float argsX, argsY;
+
     /** One GPU-scaled screenshot of display 0, read back into a small software bitmap. */
     private Bitmap capture(float sx, float sy) throws Exception {
-        ScreenCapture.CaptureArgs args = new ScreenCapture.CaptureArgs.Builder().setFrameScale(sx, sy).build();
+        if (args == null || sx != argsX || sy != argsY) {            // reuse: built once per scale
+            args = new ScreenCapture.CaptureArgs.Builder().setFrameScale(sx, sy).build();
+            argsX = sx; argsY = sy;
+        }
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<ScreenCapture.ScreenshotHardwareBuffer> ref = new AtomicReference<>();
         // Keep the listener strongly reachable until the reply arrives: if it is garbage-collected while
@@ -248,7 +260,7 @@ public final class Main {
                 + "\nconnected=" + hyper.streamOpen() + "\nsend_fps_5s=" + String.format("%.1f", curFps)
                 + "\ntiming_5s=" + timing
                 + "\nframes_sent=" + framesSent + "\nframes_skipped_static=" + framesSkipped
-                + "\ncaptures_lost=" + lostCaptures
+                + "\ncaptures_lost=" + lostCaptures + "\narbiter_reachable=" + arbiterOk
                 + "\nlast_error=" + lastError + "\nupdated=" + new java.util.Date() + "\n";
         try (Writer w = new FileWriter(STATUS)) { w.write(s); } catch (IOException ignored) {}
     }

@@ -102,30 +102,6 @@ final class HyperHdr {
 
     // ---------------------------------------------------------------- JSON-RPC control
 
-    /**
-     * Current enabled state of a HyperHDR component from serverinfo, or null if unknown.
-     * Used so the bridge only sends componentstate when something actually differs: re-sending
-     * LEDDEVICE=true makes HyperHDR re-initialise the LED driver even when it is already on.
-     */
-    Boolean componentEnabled(String name) {
-        String h = ensureHost();
-        if (h == null) return null;
-        String r = json(h, "{\"command\":\"serverinfo\"}", 2000);
-        if (r == null) { invalidate(); return null; }
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("\\{\"enabled\":(true|false),\"name\":\"" + name + "\"\\}").matcher(r);
-        return m.find() ? Boolean.valueOf(m.group(1)) : null;
-    }
-
-    /** Sets a component only if HyperHDR reports a different state. Returns true if a change was sent. */
-    boolean ensureComponent(String name, boolean on) {
-        Boolean cur = componentEnabled(name);
-        if (cur != null && cur == on) return false;
-        Log.i("HyperHDR " + name + " " + cur + " -> " + on);
-        component(name, on);
-        return true;
-    }
-
     /** Report the TV state to the tvled arbiter (same host as HyperHDR). Short timeouts; never blocks long. */
     boolean reportState(String state) {
         String h = host;
@@ -149,17 +125,6 @@ final class HyperHdr {
         } catch (Exception e) {
             return false;
         } finally { if (c != null) c.disconnect(); }
-    }
-
-    /** Enable/disable a HyperHDR component (e.g. VIDEOGRABBER, LEDDEVICE). Runtime state only (not saved config). */
-    boolean component(String name, boolean on) {
-        String h = ensureHost();
-        if (h == null) return false;
-        String r = json(h, "{\"command\":\"componentstate\",\"componentstate\":{\"component\":\"" + name
-                + "\",\"state\":" + on + "}}", 2000);
-        boolean ok = r != null && r.contains("\"success\":true");
-        if (!ok) { Log.w("componentstate " + name + "=" + on + " failed: " + r); if (r == null) invalidate(); }
-        return ok;
     }
 
     private String json(String h, String body, int timeoutMs) {

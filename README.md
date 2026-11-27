@@ -77,7 +77,10 @@ Optional `/storage/.config/tvled/config.json` (any subset):
 {"name": "tvled", "ambi_name": "ambilight", "led_api": "wled", "led_host": "hyperk.local",
  "default_colour": [167, 80, 0], "default_bri": 124, "colour_prio": 20, "hyperhdr_gamma": 1.5}
 ```
-Status: `curl http://<box>/tvled`. Log: `/run/tvled.log`. Then: "Alexa, discover devices".
+Then:
+- check it is running: `curl http://BOX_IP/tvled` (replace `BOX_IP` with the box's address)
+- watch the log: `tail -f /run/tvled.log`
+- say "Alexa, discover devices"
 
 On LibreELEC, units must be `WantedBy=default.target` (it boots `kodi.target`) and must not order themselves
 after `service.hyperhdr.service` (that unit is `After=graphical.target`, which creates a boot ordering cycle).

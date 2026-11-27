@@ -1,0 +1,14 @@
+[Unit]
+Description=tvled LED arbiter (HyperHDR / Hyperk / Alexa Hue emulation)
+# No ordering on service.hyperhdr (its unit is After=graphical.target -> boot ordering cycle); tvled retries.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /storage/.config/tvled/tvled.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -1,142 +1,117 @@
-# androidtv-hyperhdr-bridge
+# Ambilight for Android TV apps, with Alexa control
 
 [![CI](https://github.com/Wornie/androidtv-hyperhdr-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/Wornie/androidtv-hyperhdr-bridge/actions/workflows/ci.yml)
 
-Ambilight-style bias lighting for a **rooted Android TV** and a **LibreELEC/Kodi box**, driven by
-[HyperHDR](https://github.com/awawa-dev/HyperHDR), with local **Amazon Alexa** control (no skill, no cloud).
+**Make the LED strip behind your TV glow with whatever is on screen, including YouTube and other apps playing on the
+TV itself, not just HDMI sources. And control it by voice with Alexa, without any skill or cloud account.**
 
-- **Android apps** (SmartTube, the launcher, ...) drive the LEDs from a tiny, GPU-scaled capture of the TV's own
-  screen, streamed to HyperHDR. DRM-protected video (secure layers) captures as black.
-- **HDMI sources** (e.g. Kodi) drive the LEDs from HyperHDR's usual USB capture card.
-- The strip **follows what is actually on screen**: Android app, HDMI input, another input, or standby.
-- **Alexa** sees two lights: `tvled` (a static colour) and `ambilight` (follow the TV, with brightness), via an
-  emulated Philips Hue bridge on your LAN. Echo devices find them with "Alexa, discover devices".
+Works with [HyperHDR](https://github.com/awawa-dev/HyperHDR) (the open-source Ambilight / Hyperion-style
+software), a rooted Android TV or Google TV, and any LED strip HyperHDR supports (WLED, Hyperk, Adalight, ...).
+
+## The problem
+
+The usual DIY Ambilight setup captures an **HDMI signal**: a splitter sends a copy of your media player or games
+console to a USB capture card, and HyperHDR turns that into LED colours. That works great until you watch
+something **on the TV's own apps**. YouTube, Jellyfin, Plex and the home screen never go through HDMI, so the
+lights either go dark or keep showing the last HDMI picture.
+
+A few other annoyances come with it:
+- the lights keep running, or show odd colours, when the TV is in standby
+- the HDMI box keeps driving the lights even when the TV is showing something else
+- there is no simple way to say "Alexa, make the TV lights red" without cloud skills and accounts
+
+## What this does
+
+- **Lights from TV apps**: a small background service on the TV sends a tiny 64x36 picture of the screen to
+  HyperHDR, 30 times a second, without slowing playback (tested: zero dropped frames).
+- **Follows what you're actually watching**: TV app, HDMI input, another input, or standby, and switches
+  automatically. HDMI sources still use your existing capture card.
+- **Off when the TV is off**, with no stray colours.
+- **Alexa control, fully local**: Echo devices find two lights, `tvled` and `ambilight`, the same way they find
+  Philips Hue bulbs.
+
+## How it fits together
 
 ```mermaid
 flowchart LR
-    subgraph TV["Android TV (rooted, Magisk)"]
-        B["android-bridge<br/>64x36 screen capture"]
-    end
-    subgraph BOX["LibreELEC box"]
-        H["HyperHDR"]
-        T["tvled arbiter<br/>+ Hue emulation"]
-        U["USB capture card<br/>(HDMI / Kodi)"]
-    end
-    E["Amazon Echo"]
-    L["LED controller + strip"]
+    APPS["Android TV apps<br/>(YouTube, Jellyfin, Plex...)"]
+    HDMI["HDMI source<br/>(media player, console...)"]
+    ALEXA["Alexa"]
+    BRIDGE["<b>TV bridge</b> (on the TV)<br/>sends a tiny picture of the screen<br/>and says whether the TV is on"]
+    TVLED["<b>tvled</b> (on the HyperHDR host)<br/>decides what the strip shows:<br/>off, an Alexa colour, or the TV picture"]
+    HYPER["<b>HyperHDR</b><br/>turns pictures into LED colours"]
+    LEDS["LED strip"]
 
-    B -- "frames, priority 150" --> H
-    B -- "TV state every 2 s" --> T
-    T -. "stream on/off" .-> B
-    U -- "priority 240" --> H
-    E -- "Hue v1: tvled, ambilight" --> T
-    T -- "LED output on/off, Alexa colour" --> H
-    T -. "brightness, on/off (WLED API, optional)" .-> L
-    H -- "any HyperHDR LED device" --> L
+    APPS --> BRIDGE
+    BRIDGE -- "screen picture" --> HYPER
+    HDMI -- "splitter + capture card" --> HYPER
+    BRIDGE -- "TV on / off, which input" --> TVLED
+    ALEXA -- "on / off, colour, brightness" --> TVLED
+    TVLED -- "picks: TV picture, colour, or off" --> HYPER
+    HYPER --> LEDS
 ```
 
-## How the strip decides what to show (tvled)
+**Who wins:** an Alexa colour beats the TV picture, which beats "off". When the TV turns on or off, Alexa's
+overrides are cleared and the strip goes back to following the TV (or switches off).
 
-| Situation | Strip |
+## Use cases
+
+- You watch YouTube, Jellyfin or Plex in the TV's own apps, but also have a media player (Kodi, Apple TV, a
+  streaming stick) or a console on HDMI, and want ambilight for both.
+- You want the bias lighting to switch itself off with the TV.
+- You want "Alexa, set the TV lights to warm white" for when the TV is off, and "Alexa, dim the ambilight" while
+  watching.
+- You already run HyperHDR for an HDMI source and want to extend it to the TV's own apps.
+
+## What you need
+
+| Part | Requirement |
 |---|---|
-| TV off / standby | off |
-| TV off, "Alexa, turn tvled on" | last tvled colour (until the TV turns on) |
-| TV on | ambilight: TV capture in Android apps, USB capture on the HDMI input |
-| "Alexa, set tvled to red" (TV on) | red, until "tvled off", "ambilight on" or the TV turns off |
-| "Alexa, set ambilight to 30%" | ambilight continues at 30 % (WLED-style controllers) |
-| "Alexa, turn ambilight off" | off until "ambilight on" or a TV power change |
-| plain "tvled on" while ambilight runs (e.g. a group "comfy lights on") | ignored, so group commands don't interrupt ambilight; a colour still takes over |
+| **TV** | Android TV / Google TV 14, **rooted with Magisk**. Developed on a Toshiba (Vestel) TV; other brands may need one setting changed |
+| **HyperHDR host** | An always-on Linux machine running HyperHDR and Python 3, e.g. a Raspberry Pi or mini PC (it can also be your media player, as on the development setup: LibreELEC) |
+| **LEDs** | Any strip and controller HyperHDR supports. WLED or Hyperk controllers additionally get Alexa brightness control during ambilight |
+| **For HDMI sources** (optional) | An HDMI splitter and a USB capture card, the usual HyperHDR setup |
+| **For voice** (optional) | One or more Amazon Echo devices on the same network |
 
-Priority: **tvled on** > **TV on and ambilight on** > **off**. Every TV power change resets Alexa settings
-(tvled off, ambilight on). Colour changes cross-fade through HyperHDR smoothing: the LED output never switches off
-between ambilight and a colour, and the TV/HDMI sources keep running under a colour so clearing it is instant.
+## Saying it to Alexa
 
-The TV state comes only from the bridge's reports. No report for 15 s counts as "TV off" (fail-safe): a
-half-asleep Android TV can still answer pings, so reachability is not used.
+After installing, say **"Alexa, discover devices"**. Then:
 
-## Requirements
+| Say | What happens |
+|---|---|
+| "Alexa, set tvled to blue" | the strip turns blue (until you turn it off, or the TV turns on/off) |
+| "Alexa, turn tvled off" | back to following the TV |
+| "Alexa, set ambilight to 30%" | ambilight continues, dimmer |
+| "Alexa, turn ambilight off / on" | stop / resume following the TV |
+| "Alexa, turn tvled on" with the TV off | the last colour you picked |
 
-- **TV**: Android TV 14 with root (Magisk). Uses Android 14 internal APIs (`IWindowManager.captureDisplay`,
-  `IActivityTaskManager`, `IPowerManager`, `IHdmiControlService`). Developed on a Toshiba (Vestel, MStar/MediaTek
-  M7632) TV; the HDMI-input app defaults to `com.mediatek.wwtv.tvcenter` (configurable).
-- **Box**: LibreELEC (or any Linux) running HyperHDR with its flatbuffers server enabled, Python 3, free port 80.
-- **LEDs**: any device HyperHDR supports. Ambilight brightness via Alexa and a hard "off" additionally use a
-  WLED-style JSON API (`POST /json/state`), e.g. [Hyperk](https://github.com/awawa-dev/Hyperk) or WLED.
-  For other devices set `"led_api": "none"`.
-- **HDMI sources** (optional): a USB HDMI capture card on HyperHDR fed from an HDMI splitter.
+Put `tvled` in an Alexa group (e.g. "living room lights") and the group's "on" won't interrupt the ambilight, while
+a colour command still takes over.
 
-## Install
+## Quick start
 
-### 1. Box: tvled
-```sh
-mkdir -p /storage/.config/tvled
-cp libreelec/tvled.py /storage/.config/tvled/
-cp libreelec/tvled.service /storage/.config/system.d/
-systemctl daemon-reload && systemctl enable --now tvled
-```
-Optional `/storage/.config/tvled/config.json` (any subset):
-```json
-{"name": "tvled", "ambi_name": "ambilight", "led_api": "wled", "led_host": "hyperk.local",
- "default_colour": [167, 80, 0], "default_bri": 124, "colour_prio": 20, "hyperhdr_gamma": 1.5,
- "tv_ip": "192.168.1.60"}
-```
-`tv_ip` restricts TV-state reports to the TV; without it, the first reporter after each start is pinned.
-Like any Hue bridge, the Alexa side has no authentication: anything on your LAN can control the lights.
-Then:
-- check it is running: `curl http://BOX_IP/tvled` (replace `BOX_IP` with the box's address)
-- watch the log: `tail -f /run/tvled.log`
-- say "Alexa, discover devices"
+1. **HyperHDR host**: copy `libreelec/tvled.py` and its service file and start it ([details](docs/install.md#1-hyperhdr-host-tvled-the-arbiter--alexa)).
+2. **HyperHDR**: enable the flatbuffers server ([details](docs/install.md#2-hyperhdr)).
+3. **TV**: build or download the Magisk module and install it ([details](docs/install.md#3-tv-the-bridge-magisk-module)).
+4. Say "Alexa, discover devices".
 
-On LibreELEC, units must be `WantedBy=default.target` (it boots `kodi.target`) and must not order themselves
-after `service.hyperhdr.service` (that unit is `After=graphical.target`, which creates a boot ordering cycle).
+Full guide: [docs/install.md](docs/install.md). Architecture, rules and measurements:
+[docs/how-it-works.md](docs/how-it-works.md).
 
-### 2. HyperHDR
-- Flatbuffers server enabled (port 19400).
-- For WLED-style controllers (Hyperk/WLED), set the LED device's **restoreOriginalState** to off; otherwise
-  HyperHDR pushes the controller's old saved state back whenever its output switches off.
-- Do **not** script config changes through the JSON `config setconfig` API with a partial config: in HyperHDR 22
-  that replaces the whole configuration (it keeps running from memory, then boots with factory defaults).
-  Use the web UI, or `tools/set_hyperhdr_setting.py` (offline, single key, verified, with backup).
+## Limitations
 
-### 3. TV: android-bridge (Magisk module)
-Build (JDK, Python 3, and `r8.jar` from Google Maven `com.android.tools:r8`, used as d8):
-```sh
-cd android-bridge && R8_JAR=/path/to/r8.jar ./build.sh      # -> build/hyperhdr-bridge-<version>.zip
-```
-Install over ADB (Windows PowerShell): `.\install-to-tv.ps1 -Tv <tv-ip>:5555`, or flash the zip in the Magisk app.
-The script also copies the files into the live module folder (Magisk otherwise activates updates at reboot).
-
-Config: `/data/adb/hyperhdr-bridge/config.properties` (defaults in `module/config.default.properties`, re-read
-automatically). Status and log are kept in RAM (`/dev/hyperhdr-bridge/status.txt`, `bridge.log`) so nothing is
-written to flash periodically. HyperHDR is found automatically (`host=auto`: cached address, then a /24 scan for port 19400
-confirmed via JSON-RPC). Magisk app -> module **Action**: rediscover + status.
-
-## Performance (measured on the development TV, SmartTube playing)
-
-| Capture | SurfaceFlinger missed frames | Extra CPU (one core) |
-|---|---|---|
-| 15 fps | 0 | ~17 % |
-| 25 fps | 0 | ~22 % |
-| 30 fps (default) | 0 | ~29 % |
-
-Captures are 64x36, GPU-downscaled by SurfaceFlinger; unchanged frames are skipped (5 fps when static). The
-bridge is told about app switches by Android (no polling of the front app), and runs at the lowest CPU priority (`nice 19`, capture thread at Android's lowest thread priority), so
-playback and the UI always get the CPU first. Display-synced capture (`vsync_sync`) and a mirror virtual display were evaluated: the
-first cost more for no visible gain, the second dropped display frames (it composes inside the frame loop).
-HDMI inputs are on a hardware video plane and cannot be captured, hence the USB capture card for HDMI sources.
-
-## Tests
-`python -m unittest discover -s tests -v` covers the tvled rules (no network needed). GitHub Actions runs the
-tests and builds the Magisk module on every push (artifact: `hyperhdr-bridge-module`).
-
-## Tools
-- `tools/set_hyperhdr_setting.py <type> <key> <json>`: change one HyperHDR setting offline, safely.
-- `tools/smoothing_profile.py --label <name>`: measure HyperHDR's LED latency and flicker for the current
-  smoothing setting (read-only; flashes the strip).
+- Needs **root** on the TV (it uses Android's internal screen-capture API).
+- **DRM-protected video** (e.g. Netflix) captures as black, as with any screenshot.
+- HDMI inputs can't be captured on the TV itself, which is why HDMI sources use a capture card.
+- Built and tested on one TV model (Android TV 14, MStar/MediaTek); the HDMI-input detection is set for MediaTek
+  TVs by default and is configurable for others.
+- The Alexa side, like any Hue bridge, has no password: anything on your home network can control the lights.
 
 ## Credits
-[HyperHDR](https://github.com/awawa-dev/HyperHDR) and [Hyperk](https://github.com/awawa-dev/Hyperk) by awawa-dev.
-Hue v1 emulation modelled on the approach used by Espalexa/WLED.
+
+Works alongside media players such as Kodi, Jellyfin, Plex and Emby. Built on [HyperHDR](https://github.com/awawa-dev/HyperHDR) and [Hyperk](https://github.com/awawa-dev/Hyperk) by
+awawa-dev. Alexa support uses the Philips Hue emulation approach popularised by Espalexa and WLED.
 
 ## Licence
+
 MIT, see [LICENSE](LICENSE).

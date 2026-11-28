@@ -100,7 +100,7 @@ Every push also builds the module on GitHub Actions; you can download the zip fr
 | `host` | `auto` | HyperHDR address; `auto` finds it on your network |
 | `fps` | `30` | Captures per second while the picture changes (5 when static), max 60 |
 | `width` / `height` | `96` / `54` | Capture size. Aim for at least as many edge pixels (2w + 2h) as you have LEDs |
-| `kodi_hdmi_port` | `1` | The TV's HDMI input whose source your capture card also sees (any device, not just Kodi) |
+| `media_hdmi_port` | `1` | The TV's HDMI input whose source your capture card also sees (any device). Formerly `kodi_hdmi_port`, which is still read |
 | `tv_input_packages` | `com.mediatek.wwtv.tvcenter` | The TV app that shows HDMI inputs (differs per TV brand) |
 | `capture_home` | `true` | Also light up from the launcher / home screen |
 | `arbiter_host` | *(empty)* | Where tvled runs, if not on the HyperHDR machine. tvled then needs `hyperhdr_json` pointing at HyperHDR |

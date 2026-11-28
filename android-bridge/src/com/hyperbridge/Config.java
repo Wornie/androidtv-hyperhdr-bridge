@@ -18,12 +18,12 @@ final class Config {
     String host = "auto";          // "auto", or host/IP (comma-separated list allowed)
     int flatPort = 19400;          // HyperHDR flatbuffers server
     int jsonPort = 8090;           // HyperHDR web/JSON-RPC port
-    int priority = 150;            // 50..250, lower wins; Kodi capture card is 240
+    int priority = 150;            // 50..250, lower wins; the HDMI capture card is 240
     String origin = "AndroidTV";
     int width = 96, height = 54;   // capture size sent to HyperHDR (edge pixels >= LED count looks best)
     int fps = 25;                  // capture rate while the picture changes (capped at 60)
     int idleFps = 5;               // capture rate while the picture is static
-    int kodiHdmiPort = 1;          // TV HDMI port the Kodi box (capture card source) is on
+    int mediaHdmiPort = 1;         // TV HDMI port whose source the HyperHDR capture card also sees
     boolean captureHome = true;    // capture the launcher/home screen too
     int changeThreshold = 2;       // a frame counts as changed if any channel moves more than this (noise)
     String arbiterHost = "";       // tvled host; empty = the HyperHDR host
@@ -58,7 +58,7 @@ final class Config {
         height = Math.max(8, Math.min(180, i(p, "height", height)));
         fps = Math.max(1, Math.min(60, i(p, "fps", fps)));
         idleFps = Math.max(1, Math.min(fps, i(p, "idle_fps", idleFps)));
-        kodiHdmiPort = i(p, "kodi_hdmi_port", kodiHdmiPort);
+        mediaHdmiPort = i(p, "media_hdmi_port", i(p, "kodi_hdmi_port", mediaHdmiPort));   // old name still read
         captureHome = b(p, "capture_home", captureHome);
         changeThreshold = Math.max(0, Math.min(64, i(p, "change_threshold", changeThreshold)));
         arbiterPort = i(p, "arbiter_port", arbiterPort);
@@ -70,7 +70,7 @@ final class Config {
         if (hp != null) { homePackages.clear(); for (String s : hp.split(",")) if (!s.trim().isEmpty()) homePackages.add(s.trim()); }
         if (ov != null) { overlayPackages.clear(); for (String s : ov.split(",")) if (!s.trim().isEmpty()) overlayPackages.add(s.trim()); }
         Log.i("config loaded: host=" + host + " priority=" + priority + " " + width + "x" + height + " fps=" + fps + "/" + idleFps
-                + " kodiPort=" + kodiHdmiPort + " captureHome=" + captureHome + " changeThreshold=" + changeThreshold + " arbiterPort=" + arbiterPort);
+                + " mediaHdmiPort=" + mediaHdmiPort + " captureHome=" + captureHome + " changeThreshold=" + changeThreshold + " arbiterPort=" + arbiterPort);
         return true;
     }
 

@@ -197,7 +197,7 @@ final class HyperHdr {
         }
     }
 
-    /** Clears our priority (so the Kodi capture card shows again); the connection (lease) stays open. */
+    /** Clears our priority (so the HDMI capture card shows again); the connection (lease) stays open. */
     void clearPriority() throws IOException {
         send(Flat.clear(cfg.priority));
         send(Flat.register(cfg.origin, cfg.priority));

@@ -19,7 +19,7 @@ import java.util.concurrent.locks.LockSupport;
 
 /**
  * HyperHDR bridge for the TV: streams a tiny capture of Android apps to HyperHDR and makes
- * HyperHDR's Kodi capture card / LED output follow what the TV is actually showing.
+ * HyperHDR's HDMI capture card / LED output follow what the TV is actually showing.
  *
  * Run as root:  CLASSPATH=hyperbridge.dex app_process /system/bin com.hyperbridge.Main
  */
@@ -124,7 +124,7 @@ public final class Main {
         if (cfg.overlayPackages.contains(pkg) && state != State.STARTING) return state;   // menus over the picture: keep
         if (cfg.tvInputPackages.contains(pkg)) {
             int port = activeHdmiPort();
-            return (port == cfg.kodiHdmiPort || port == 0) ? State.KODI : State.OTHER_INPUT;
+            return (port == cfg.mediaHdmiPort || port == 0) ? State.KODI : State.OTHER_INPUT;
         }
         if (!cfg.captureHome && cfg.homePackages.contains(pkg)) return State.OTHER_INPUT;
         return State.ANDROID;

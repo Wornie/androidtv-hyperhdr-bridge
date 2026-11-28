@@ -7,7 +7,7 @@ flowchart LR
     end
     subgraph BOX["HyperHDR host (any always-on Linux machine)"]
         H["HyperHDR"]
-        T["tvled arbiter<br/>+ Hue emulation"]
+        T["tvled arbiter<br/>(+ optional modules)"]
         U["USB capture card<br/>(HDMI source)"]
     end
     E["Amazon Echo"]
@@ -60,10 +60,26 @@ The single authority over the strip. Priority:
 Every time the TV turns on or off, Alexa settings reset (tvled off, ambilight on). The TV/HDMI sources keep
 running underneath an Alexa colour, so going back to ambilight is instant.
 
-"TV off" means no report from the bridge for 15 seconds. A half-asleep Android TV can still answer pings, so
+"TV off" means no report from the bridge for 6 seconds (three missed reports).
+A normal standby is reported straight away by the bridge; the timeout only covers a crash, power cut or lost network. A half-asleep Android TV can still answer pings, so
 network reachability is deliberately not used.
 
-**Alexa without a skill:** tvled emulates a Philips Hue bridge (v1 API, SSDP discovery, HTTP on port 80), the same
+### Core and modules
+
+The core is deliberately small: TV state in, rules, HyperHDR (and optional WLED-style controller) out, plus a
+local HTTP API. It needs nothing but Python's standard library. Integrations are optional modules in
+`libreelec/modules/`, enabled in `config.json`; they only use the core's API, so a failing module (or a broker
+that is down) never affects the lighting.
+
+| Module | Default | What it adds |
+|---|---|---|
+| `hue` | on | Alexa control with no skill or cloud (Hue bridge emulation, below) |
+| `mqtt` | off | Home Assistant entities via MQTT discovery, and anything else that speaks MQTT (openHAB, Node-RED, Homey, ioBroker, ...). Availability uses an MQTT last will, so the entities show "unavailable" the moment tvled stops |
+
+Core HTTP API (port 80): `GET /state` returns the current state; `POST /command` takes
+`{"target": "tvled" | "ambilight", "on": true|false, "rgb": [r, g, b], "ct": mireds, "bri": 0-255}`.
+
+**Alexa without a skill (`hue` module):** tvled emulates a Philips Hue bridge (v1 API, SSDP discovery, HTTP on port 80), the same
 local method WLED uses. Like any Hue bridge it has no authentication, so anything on your LAN can control the
 lights. TV-state reports are accepted only from the TV.
 

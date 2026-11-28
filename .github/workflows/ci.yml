@@ -13,7 +13,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Byte-compile Python
-        run: python -m py_compile libreelec/tvled.py tools/*.py android-bridge/tools/mkzip.py
+        run: python -m py_compile libreelec/tvled.py libreelec/modules/*.py tools/*.py android-bridge/tools/mkzip.py
       - name: Unit tests
         run: python -m unittest discover -s tests -v
 

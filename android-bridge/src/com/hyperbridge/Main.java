@@ -24,7 +24,7 @@ import java.util.concurrent.locks.LockSupport;
  * Run as root:  CLASSPATH=hyperbridge.dex app_process /system/bin com.hyperbridge.Main
  */
 public final class Main {
-    enum State { STARTING, ANDROID, KODI, OTHER_INPUT, SCREEN_OFF }
+    enum State { STARTING, ANDROID, HDMI_MEDIA, OTHER_INPUT, SCREEN_OFF }
 
     private static final File REDISCOVER = new File(Config.RUN_DIR, "rediscover");
     private static final File STATUS = new File(Config.RUN_DIR, "status.txt");
@@ -124,7 +124,7 @@ public final class Main {
         if (cfg.overlayPackages.contains(pkg) && state != State.STARTING) return state;   // menus over the picture: keep
         if (cfg.tvInputPackages.contains(pkg)) {
             int port = activeHdmiPort();
-            return (port == cfg.mediaHdmiPort || port == 0) ? State.KODI : State.OTHER_INPUT;
+            return (port == cfg.mediaHdmiPort || port == 0) ? State.HDMI_MEDIA : State.OTHER_INPUT;
         }
         if (!cfg.captureHome && cfg.homePackages.contains(pkg)) return State.OTHER_INPUT;
         return State.ANDROID;

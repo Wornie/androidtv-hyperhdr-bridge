@@ -11,13 +11,13 @@ Needs Python 3 and a free port 80 (Echo devices only look for Hue bridges on por
 
 ```sh
 mkdir -p /storage/.config/tvled
-cp libreelec/tvled.py /storage/.config/tvled/
+cp -r libreelec/tvled.py libreelec/modules /storage/.config/tvled/
 cp libreelec/tvled.service /storage/.config/system.d/
 systemctl daemon-reload && systemctl enable --now tvled
 ```
 
 Check it:
-- is it running? `curl http://BOX_IP/tvled` (replace `BOX_IP` with the box's address)
+- is it running? `curl http://BOX_IP/state` (replace `BOX_IP` with the box's address)
 - live log: `tail -f /run/tvled.log`
 
 Then say **"Alexa, discover devices"**. Two lights should appear: `tvled` and `ambilight`.
@@ -27,8 +27,7 @@ Create `/storage/.config/tvled/config.json` with any of these (shown with their 
 
 ```json
 {
-  "name": "tvled",
-  "ambi_name": "ambilight",
+  "modules": {"hue": {"name": "tvled", "ambi_name": "ambilight"}},
   "led_api": "wled",
   "led_host": "hyperk.local",
   "default_colour": [167, 80, 0],
@@ -41,7 +40,8 @@ Create `/storage/.config/tvled/config.json` with any of these (shown with their 
 
 | Key | Meaning |
 |---|---|
-| `name`, `ambi_name` | Names Alexa uses for the two lights |
+| `modules` | Integrations to load and their settings. Default `{"hue": {}}`. Add `"mqtt": {...}` for Home Assistant (below); remove `hue` if you don't use Alexa |
+| `modules.hue.name`, `.ambi_name` | Names Alexa uses for the two lights (default `tvled`, `ambilight`) |
 | `led_api` | `"wled"` if your LED controller has a WLED-style API (WLED, Hyperk): enables ambilight brightness and a hard off. `"none"` for any other HyperHDR device |
 | `led_host` | Address of that controller |
 | `hyperhdr_json` | HyperHDR's JSON-RPC URL (default `http://127.0.0.1:8090/json-rpc`); change it if tvled runs on another machine |
@@ -50,6 +50,18 @@ Create `/storage/.config/tvled/config.json` with any of these (shown with their 
 | `colour_prio` | HyperHDR priority for Alexa colours (must beat the TV's 150 and the capture card's 240) |
 | `hyperhdr_gamma` | Your HyperHDR gamma, so Alexa colours look right (orange stays orange) |
 | `tv_ip` | Only accept TV reports from this address. If unset, the first TV that reports after each start is trusted |
+
+### Home Assistant / MQTT (optional)
+Needs an MQTT broker (e.g. Mosquitto) and Home Assistant's MQTT integration. Add to `config.json`:
+
+```json
+"modules": {"hue": {}, "mqtt": {"host": "127.0.0.1", "username": "tvled", "password": "..."}}
+```
+
+A "tvled" device appears in Home Assistant with the lights **TV LED** and **Ambilight**, and sensors for the TV
+state, the app in front, the LED mode and TV on/off. Other `mqtt` settings: `port` (1883), `prefix` (`tvled`),
+`discovery_prefix` (`homeassistant`; empty = no discovery), `entity_ids` (pick Home Assistant entity ids, e.g.
+`{"tvled": "light.tv_led"}`). Google Home, Matter and others can then be reached through Home Assistant.
 
 **If you use LibreELEC:** services must use `WantedBy=default.target` (LibreELEC boots `kodi.target`), and must not
 start `After=service.hyperhdr.service` (that unit is `After=graphical.target`, which makes a boot ordering cycle).

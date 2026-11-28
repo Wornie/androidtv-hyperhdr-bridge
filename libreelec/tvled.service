@@ -1,5 +1,5 @@
 [Unit]
-Description=tvled LED arbiter (HyperHDR / Hyperk / Alexa Hue emulation)
+Description=tvled LED arbiter (HyperHDR + optional Alexa / MQTT modules)
 # No ordering on service.hyperhdr (its unit is After=graphical.target -> boot ordering cycle); tvled retries.
 After=network-online.target
 Wants=network-online.target

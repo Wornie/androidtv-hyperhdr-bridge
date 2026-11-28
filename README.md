@@ -90,7 +90,7 @@ a colour command still takes over.
 
 ## Quick start
 
-1. **HyperHDR host**: copy `libreelec/tvled.py` and its service file and start it ([details](docs/install.md#1-hyperhdr-host-tvled-the-arbiter--alexa)).
+1. **HyperHDR host**: copy `libreelec/tvled.py`, `libreelec/modules/` and the service file and start it ([details](docs/install.md#1-hyperhdr-host-tvled-the-arbiter--alexa)).
 2. **HyperHDR**: enable the flatbuffers server ([details](docs/install.md#2-hyperhdr)).
 3. **TV**: build or download the Magisk module and install it ([details](docs/install.md#3-tv-the-bridge-magisk-module)).
 4. Say "Alexa, discover devices".

@@ -11,14 +11,17 @@ flowchart LR
         U["USB capture card<br/>(HDMI source)"]
     end
     E["Amazon Echo"]
+    M["Home Assistant / MQTT<br/>(optional)"]
     L["LED controller + strip"]
 
     B -- "frames, priority 150" --> H
     B -- "TV state every 2 s" --> T
     T -. "stream on/off" .-> B
     U -- "priority 240" --> H
-    E -- "Hue v1: tvled, ambilight" --> T
-    T -- "LED output on/off, Alexa colour" --> H
+    E -- "Hue v1: tvled, ambilight<br/>(hue module)" --> T
+    M -. "commands (mqtt module)" .-> T
+    T -. "discovery, state" .-> M
+    T -- "LED output on/off, colour" --> H
     T -. "brightness, on/off (WLED API, optional)" .-> L
     H -- "any HyperHDR LED device" --> L
 ```
@@ -57,12 +60,12 @@ The single authority over the strip. Priority:
 | "Alexa, turn ambilight off" | off, until "ambilight on" or the TV turns on/off |
 | plain "tvled on" while ambilight runs (e.g. "comfy lights on" for a group) | ignored, so group commands don't interrupt; a colour still takes over |
 
-Every time the TV turns on or off, Alexa settings reset (tvled off, ambilight on). The TV/HDMI sources keep
-running underneath an Alexa colour, so going back to ambilight is instant.
+Every time the TV turns on or off, overrides reset (tvled off, ambilight on), whichever integration set them. The
+TV/HDMI sources keep running underneath a colour, so going back to ambilight is instant.
 
-"TV off" means no report from the bridge for 6 seconds (three missed reports).
-A normal standby is reported straight away by the bridge; the timeout only covers a crash, power cut or lost network. A half-asleep Android TV can still answer pings, so
-network reachability is deliberately not used.
+"TV off" means no report from the bridge for 6 seconds (three missed reports). A normal standby is reported
+straight away by the bridge; the timeout only covers a crash, power cut or lost network. A half-asleep Android TV
+can still answer pings, so network reachability is deliberately not used.
 
 ### Core and modules
 

@@ -1,9 +1,10 @@
-# Ambilight for Android TV apps, with Alexa control
+# Ambilight for Android TV apps, with Alexa and Home Assistant control
 
 [![CI](https://github.com/Wornie/androidtv-hyperhdr-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/Wornie/androidtv-hyperhdr-bridge/actions/workflows/ci.yml)
 
 **Make the LED strip behind your TV glow with whatever is on screen, including YouTube and other apps playing on the
-TV itself, not just HDMI sources. And control it by voice with Alexa, without any skill or cloud account.**
+TV itself, not just HDMI sources. Control it by voice with Alexa (no skill or cloud account) and, optionally, from
+Home Assistant or anything else that speaks MQTT.**
 
 Works with [HyperHDR](https://github.com/awawa-dev/HyperHDR) (the open-source Ambilight / Hyperion-style
 software), a rooted Android TV or Google TV, and any LED strip HyperHDR supports (WLED, Hyperk, Adalight, ...).
@@ -29,6 +30,11 @@ A few other annoyances come with it:
 - **Off when the TV is off**, with no stray colours.
 - **Alexa control, fully local**: Echo devices find two lights, `tvled` and `ambilight`, the same way they find
   Philips Hue bulbs.
+- **Home Assistant (optional)**: the same two lights plus TV state, the app in front and TV on/off appear
+  automatically via MQTT discovery, with instant updates. Through Home Assistant you also reach Google Home,
+  Matter and the rest.
+- **Small core, optional extras**: the lighting logic needs only Python. Alexa and MQTT are separate modules you
+  switch on or off; if one of them (or your broker, or Home Assistant) is down, the ambilight keeps working.
 
 ## How it fits together
 
@@ -37,8 +43,9 @@ flowchart LR
     APPS["Android TV apps<br/>(YouTube, Jellyfin, Plex...)"]
     HDMI["HDMI source<br/>(media player, console...)"]
     ALEXA["Alexa"]
+    HA["Home Assistant / MQTT<br/>(optional)"]
     BRIDGE["<b>TV bridge</b> (on the TV)<br/>sends a tiny picture of the screen<br/>and says whether the TV is on"]
-    TVLED["<b>tvled</b> (on the HyperHDR host)<br/>decides what the strip shows:<br/>off, an Alexa colour, or the TV picture"]
+    TVLED["<b>tvled</b> (on the HyperHDR host)<br/>decides what the strip shows:<br/>off, a chosen colour, or the TV picture"]
     HYPER["<b>HyperHDR</b><br/>turns pictures into LED colours"]
     LEDS["LED strip"]
 
@@ -47,12 +54,15 @@ flowchart LR
     HDMI -- "splitter + capture card" --> HYPER
     BRIDGE -- "TV on / off, which input" --> TVLED
     ALEXA -- "on / off, colour, brightness" --> TVLED
+    HA -. "on / off, colour, brightness" .-> TVLED
+    TVLED -. "TV state, app, lights" .-> HA
     TVLED -- "picks: TV picture, colour, or off" --> HYPER
     HYPER --> LEDS
 ```
 
-**Who wins:** an Alexa colour beats the TV picture, which beats "off". When the TV turns on or off, Alexa's
-overrides are cleared and the strip goes back to following the TV (or switches off).
+**Who wins:** a colour (from Alexa, Home Assistant or the local API) beats the TV picture, which beats "off".
+When the TV turns on or off, these overrides are cleared and the strip goes back to following the TV (or switches
+off).
 
 ## Use cases
 
@@ -72,6 +82,7 @@ overrides are cleared and the strip goes back to following the TV (or switches o
 | **LEDs** | Any strip and controller HyperHDR supports. WLED or Hyperk controllers additionally get Alexa brightness control during ambilight |
 | **For HDMI sources** (optional) | An HDMI splitter and a USB capture card, the usual HyperHDR setup |
 | **For voice** (optional) | One or more Amazon Echo devices on the same network |
+| **For Home Assistant** (optional) | An MQTT broker (e.g. Mosquitto) and Home Assistant's MQTT integration |
 
 ## Saying it to Alexa
 
@@ -93,7 +104,8 @@ a colour command still takes over.
 1. **HyperHDR host**: copy `libreelec/tvled.py`, `libreelec/modules/` and the service file and start it ([details](docs/install.md#1-hyperhdr-host-tvled-the-arbiter--alexa)).
 2. **HyperHDR**: enable the flatbuffers server ([details](docs/install.md#2-hyperhdr)).
 3. **TV**: build or download the Magisk module and install it ([details](docs/install.md#3-tv-the-bridge-magisk-module)).
-4. Say "Alexa, discover devices".
+4. Say "Alexa, discover devices". For Home Assistant, enable the `mqtt` module
+   ([details](docs/install.md#home-assistant--mqtt-optional)).
 
 Full guide: [docs/install.md](docs/install.md). Architecture, rules and measurements:
 [docs/how-it-works.md](docs/how-it-works.md).

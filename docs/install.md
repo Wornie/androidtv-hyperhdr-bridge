@@ -47,20 +47,26 @@ Create `/storage/.config/tvled/config.json` with any of these (shown with their 
 | `hyperhdr_json` | HyperHDR's JSON-RPC URL (default `http://127.0.0.1:8090/json-rpc`); change it if tvled runs on another machine |
 | `default_colour` | Colour for "tvled on" before you have ever picked one |
 | `default_bri` | Normal strip brightness, 0-255 |
-| `colour_prio` | HyperHDR priority for Alexa colours (must beat the TV's 150 and the capture card's 240) |
-| `hyperhdr_gamma` | Your HyperHDR gamma, so Alexa colours look right (orange stays orange) |
+| `colour_prio` | HyperHDR priority for tvled colours (must beat the TV's 150 and the capture card's 240) |
+| `hyperhdr_gamma` | Your HyperHDR gamma, so tvled colours look right (orange stays orange) |
 | `tv_ip` | Only accept TV reports from this address. If unset, the first TV that reports after each start is trusted |
 
 ### Home Assistant / MQTT (optional)
 Needs an MQTT broker (e.g. Mosquitto) and Home Assistant's MQTT integration. Add to `config.json`:
 
 ```json
-"modules": {"hue": {}, "mqtt": {"host": "127.0.0.1", "username": "tvled", "password": "..."}}
+"modules": {"hue": {}, "mqtt": {"host": "127.0.0.1", "username": "tvled", "password_file": "/path/to/tvled.pw"}}
 ```
 
+A minimal Mosquitto setup for a broker on the same machine: `listener 1883 127.0.0.1`, `allow_anonymous false`
+and a `password_file` with one user for tvled and one for Home Assistant (`mosquitto_passwd`). Then add Home
+Assistant's MQTT integration with its user.
+
 A "tvled" device appears in Home Assistant with the lights **TV LED** and **Ambilight**, and sensors for the TV
-state, the app in front, the LED mode and TV on/off. Other `mqtt` settings: `port` (1883), `prefix` (`tvled`),
-`password_file` (read the password from a file instead), `discovery_prefix` (`homeassistant`; empty = no discovery), `entity_ids` (pick Home Assistant entity ids, e.g.
+state, the app in front, the LED mode and TV on/off. If tvled stops, the entities turn "unavailable" straight away (MQTT last will).
+
+Other `mqtt` settings: `port` (1883), `password` (instead of `password_file`), `prefix` (`tvled`),
+`discovery_prefix` (`homeassistant`; empty = no discovery), `entity_ids` (pick Home Assistant entity ids, e.g.
 `{"tvled": "light.tv_led"}`). Google Home, Matter and others can then be reached through Home Assistant.
 
 **If you use LibreELEC:** services must use `WantedBy=default.target` (LibreELEC boots `kodi.target`), and must not

@@ -60,7 +60,7 @@ Needs an MQTT broker (e.g. Mosquitto) and Home Assistant's MQTT integration. Add
 
 A "tvled" device appears in Home Assistant with the lights **TV LED** and **Ambilight**, and sensors for the TV
 state, the app in front, the LED mode and TV on/off. Other `mqtt` settings: `port` (1883), `prefix` (`tvled`),
-`discovery_prefix` (`homeassistant`; empty = no discovery), `entity_ids` (pick Home Assistant entity ids, e.g.
+`password_file` (read the password from a file instead), `discovery_prefix` (`homeassistant`; empty = no discovery), `entity_ids` (pick Home Assistant entity ids, e.g.
 `{"tvled": "light.tv_led"}`). Google Home, Matter and others can then be reached through Home Assistant.
 
 **If you use LibreELEC:** services must use `WantedBy=default.target` (LibreELEC boots `kodi.target`), and must not

@@ -12,7 +12,8 @@ Topics (prefix = "tvled"):
   tvled/tvled/state, /set   JSON-schema light (HA "json" schema)
   tvled/ambilight/state, /set
 
-Settings ("modules": {"mqtt": {...}}): host (127.0.0.1), port (1883), username, password, prefix ("tvled"),
+Settings ("modules": {"mqtt": {...}}): host (127.0.0.1), port (1883), username, password or password_file,
+prefix ("tvled"),
 discovery_prefix ("homeassistant", "" = no discovery), entity_ids ({key: "domain.object_id"} to pick HA entity
 ids; keys: tvled, ambilight, tv_state, tv_app, mode, tv_on).
 
@@ -119,6 +120,9 @@ class Mqtt:
         self.c = core
         self.host, self.port = cfg.get("host", "127.0.0.1"), int(cfg.get("port", 1883))
         self.user, self.pw = cfg.get("username"), cfg.get("password")
+        if cfg.get("password_file"):                  # keep the secret out of config.json
+            with open(cfg["password_file"]) as f:
+                self.pw = f.read().strip()
         self.prefix = cfg.get("prefix", "tvled").rstrip("/")
         self.disc = cfg.get("discovery_prefix", "homeassistant")
         self.ids = dict(ENTITY_IDS, **cfg.get("entity_ids", {}))

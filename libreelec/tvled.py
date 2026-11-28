@@ -73,6 +73,7 @@ def log(msg):
 # ------------------------------------------------------------------------------------------- state
 class S:
     tv_state = "SCREEN_OFF"        # last report: ANDROID / KODI / OTHER_INPUT / SCREEN_OFF
+    tv_app = ""                    # foreground app package from the same report (bridge 2.0+)
     tv_seen = 0.0
     tv_on = False
     colour_on = False              # tvled device on (static colour)
@@ -496,7 +497,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, json.dumps({"lights": {"1": light_json(), "2": ambi_light_json()}}))
         if p == "/tvled":
             with lock:
-                return self.send(200, json.dumps({"tv_on": S.tv_on, "tv_state": S.tv_state, "mode": mode(),
+                return self.send(200, json.dumps({"tv_on": S.tv_on, "tv_state": S.tv_state, "tv_app": S.tv_app, "mode": mode(),
                                                   "tvled_on": S.colour_on, "colour": S.colour, "bri": S.bri,
                                                   "ambilight_on": S.ambi_on, "ambi_bri": S.ambi_bri}))
         self.send(404, "not found", "text/plain")
@@ -517,9 +518,11 @@ class Handler(BaseHTTPRequestHandler):
             if ip != allowed:
                 log("rejected /tvstate from %s (expected %s)" % (ip, allowed))
                 return self.send(403, '{"ok":false}')
-            st = self.body().get("state", "")
+            b = self.body()
+            st = b.get("state", "")
             with lock:
                 S.tv_state, S.tv_seen = st, time.time()
+                S.tv_app = str(b.get("app", ""))[:200]
             tick_tv()
             with lock:
                 stream = S.tv_on and mode() != "OFF"    # keep streaming under an Alexa colour (no gap on clear)

@@ -3,3 +3,4 @@
 *.jar binary
 *.zip binary
 *.dex binary
+*.so binary

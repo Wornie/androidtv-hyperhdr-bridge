@@ -12,6 +12,7 @@ final class HyperHdr {
     private volatile String host;            // resolved HyperHDR address
     private Socket flat;                      // flatbuffers stream socket (capture thread only)
     private OutputStream flatOut;
+    private InputStream flatIn;
     private long lastDiscovery;
     /** False while the tvled arbiter wants no TV picture stream (Alexa off / colour while the TV is on). */
     volatile boolean streamAllowed = true;
@@ -102,57 +103,72 @@ final class HyperHdr {
 
     // ---------------------------------------------------------------- JSON-RPC control
 
-    /** Report the TV state to the tvled arbiter (same host as HyperHDR). Short timeouts; never blocks long. */
-    boolean reportState(String state) {
+    /** Report the TV state (+ foreground app) to the tvled arbiter (same host as HyperHDR by default). Never blocks long. */
+    boolean reportState(String state, String app) {
         String h = cfg.arbiterHost.isEmpty() ? host : cfg.arbiterHost;   // default: tvled runs with HyperHDR
         if (h == null || cfg.arbiterPort <= 0) return false;
-        HttpURLConnection c = null;
-        try {
-            c = (HttpURLConnection) new URL("http://" + h + ":" + cfg.arbiterPort + "/tvstate").openConnection();
-            c.setConnectTimeout(800); c.setReadTimeout(800);
-            c.setRequestMethod("POST"); c.setDoOutput(true);
-            c.setRequestProperty("Content-Type", "application/json");
-            byte[] d = ("{\"state\":\"" + state + "\"}").getBytes(StandardCharsets.UTF_8);
-            c.setFixedLengthStreamingMode(d.length);
-            try (OutputStream o = c.getOutputStream()) { o.write(d); }
-            if (c.getResponseCode() != 200) return false;
-            try (InputStream in = c.getInputStream()) {
-                byte[] buf = new byte[256]; int n = in.read(buf);
-                String r = n > 0 ? new String(buf, 0, n, StandardCharsets.UTF_8).replaceAll("\\s+", "") : "";
-                streamAllowed = !r.contains("\"stream\":false");   // arbiter: Alexa off/colour -> don't stream
-            }
-            return true;
-        } catch (Exception e) {
-            return false;
-        } finally { if (c != null) c.disconnect(); }
+        String r = http(h, cfg.arbiterPort, "/tvstate",
+                "{\"state\":\"" + state + "\",\"app\":\"" + app.replace("\"", "") + "\"}", 800);
+        if (r == null) return false;
+        streamAllowed = !r.replaceAll("\\s+", "").contains("\"stream\":false");   // arbiter: Alexa off/colour -> don't stream
+        return true;
     }
 
     private String json(String h, String body, int timeoutMs) {
-        HttpURLConnection c = null;
-        try {
-            c = (HttpURLConnection) new URL("http://" + h + ":" + cfg.jsonPort + "/json-rpc").openConnection();
-            c.setConnectTimeout(timeoutMs); c.setReadTimeout(timeoutMs);
-            c.setRequestMethod("POST"); c.setDoOutput(true);
-            c.setRequestProperty("Content-Type", "application/json");
+        String r = http(h, cfg.jsonPort, "/json-rpc", body, timeoutMs);
+        return r == null ? null : r.replaceAll("\\s+", "");
+    }
+
+    /**
+     * Minimal HTTP/1.1 JSON POST over a plain socket (no HttpURLConnection: that pulls in Android's OkHttp
+     * stack and its background threads). HyperHDR's web server ignores HTTP/1.0, so this speaks 1.1 with
+     * Connection: close and stops after Content-Length bytes. Returns the body of a 200 reply, else null.
+     */
+    private static String http(String host, int port, String path, String body, int timeoutMs) {
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress(host, port), timeoutMs);
+            s.setSoTimeout(timeoutMs);
             byte[] d = body.getBytes(StandardCharsets.UTF_8);
-            c.setFixedLengthStreamingMode(d.length);
-            try (OutputStream o = c.getOutputStream()) { o.write(d); }
-            try (InputStream in = c.getInputStream()) {
-                ByteArrayOutputStream bo = new ByteArrayOutputStream();
-                byte[] buf = new byte[4096]; int n;
-                while ((n = in.read(buf)) > 0 && bo.size() < 65536) bo.write(buf, 0, n);
-                return bo.toString("UTF-8").replaceAll("\\s+", "");
+            String head = "POST " + path + " HTTP/1.1\r\nHost: " + host + ":" + port + "\r\nContent-Type: application/json\r\n"
+                    + "Content-Length: " + d.length + "\r\nConnection: close\r\n\r\n";
+            OutputStream o = s.getOutputStream();
+            o.write(head.getBytes(StandardCharsets.US_ASCII)); o.write(d); o.flush();
+            InputStream in = s.getInputStream();
+            ByteArrayOutputStream bo = new ByteArrayOutputStream(1024);
+            byte[] buf = new byte[4096];
+            int hdrEnd = -1, want = -1;
+            for (int n; (n = in.read(buf)) > 0 && bo.size() < 262144; ) {
+                bo.write(buf, 0, n);
+                if (hdrEnd < 0) {
+                    String sofar = bo.toString("ISO-8859-1");
+                    hdrEnd = sofar.indexOf("\r\n\r\n");
+                    if (hdrEnd >= 0) {
+                        String h = sofar.substring(0, hdrEnd).toLowerCase(java.util.Locale.US);
+                        int cl = h.indexOf("\r\ncontent-length:");
+                        if (cl >= 0) {
+                            int e = h.indexOf("\r\n", cl + 2);
+                            want = Integer.parseInt(h.substring(cl + 17, e < 0 ? h.length() : e).trim());
+                        }
+                    }
+                }
+                if (hdrEnd >= 0 && want >= 0 && bo.size() >= hdrEnd + 4 + want) break;   // full body read
             }
+            byte[] all = bo.toByteArray();
+            String r = new String(all, StandardCharsets.ISO_8859_1);
+            int sp = r.indexOf(' ');
+            if (sp < 0 || hdrEnd < 0 || !r.startsWith("200", sp + 1)) return null;
+            int len = want >= 0 ? Math.min(want, all.length - hdrEnd - 4) : all.length - hdrEnd - 4;
+            return new String(all, hdrEnd + 4, len, StandardCharsets.UTF_8);
         } catch (Exception e) {
             return null;
-        } finally { if (c != null) c.disconnect(); }
+        }
     }
 
     // ---------------------------------------------------------------- flatbuffers stream (capture thread)
 
     boolean streamOpen() { return flat != null; }
 
-    /** Connects and registers. Replies are drained by a daemon thread so the socket never stalls. */
+    /** Connects and registers. HyperHDR's replies are discarded in send() so the socket never stalls. */
     boolean openStream() {
         closeStream();
         String h = ensureHost();
@@ -161,13 +177,7 @@ final class HyperHdr {
             Socket s = new Socket();
             s.setTcpNoDelay(true);
             s.connect(new InetSocketAddress(h, cfg.flatPort), 2000);
-            flat = s; flatOut = new BufferedOutputStream(s.getOutputStream(), 16384);
-            final InputStream in = s.getInputStream();
-            Thread drain = new Thread(() -> {
-                byte[] buf = new byte[1024];
-                try { while (in.read(buf) >= 0) { /* replies discarded */ } } catch (IOException ignored) {}
-            }, "hb-reply-drain");
-            drain.setDaemon(true); drain.start();
+            flat = s; flatOut = new BufferedOutputStream(s.getOutputStream(), 32768); flatIn = s.getInputStream();
             send(Flat.register(cfg.origin, cfg.priority));
             Log.i("stream open to " + h + ":" + cfg.flatPort + " priority " + cfg.priority);
             return true;
@@ -178,7 +188,14 @@ final class HyperHdr {
         }
     }
 
-    void send(byte[] frame) throws IOException { flatOut.write(frame); flatOut.flush(); }
+    private final byte[] sink = new byte[4096];
+
+    void send(byte[] frame) throws IOException {
+        flatOut.write(frame); flatOut.flush();
+        for (int n; (n = flatIn.available()) > 0; ) {             // drop replies (no reader thread needed)
+            if (flatIn.read(sink, 0, Math.min(n, sink.length)) < 0) throw new EOFException("HyperHDR closed the stream");
+        }
+    }
 
     /** Clears our priority (so the Kodi capture card shows again); the connection (lease) stays open. */
     void clearPriority() throws IOException {
@@ -192,6 +209,6 @@ final class HyperHdr {
 
     void closeStream() {
         if (flat != null) { try { flat.close(); } catch (IOException ignored) {} }
-        flat = null; flatOut = null;
+        flat = null; flatOut = null; flatIn = null;
     }
 }

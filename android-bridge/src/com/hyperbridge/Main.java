@@ -12,9 +12,10 @@ import android.view.IWindowManager;
 import android.window.ScreenCapture;
 
 import java.io.*;
-import java.util.concurrent.CountDownLatch;
+import java.util.Locale;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.LockSupport;
 
 /**
  * HyperHDR bridge for the TV: streams a tiny capture of Android apps to HyperHDR and makes
@@ -32,7 +33,6 @@ public final class Main {
 
     private final Config cfg = Config.load();
     private final HyperHdr hyper = new HyperHdr(cfg);
-    private final VsyncTicker vsync = new VsyncTicker();
     private volatile State state = State.STARTING;
     private volatile String lastPkg = "";
     private volatile String lastError = "";
@@ -43,8 +43,7 @@ public final class Main {
     private volatile boolean arbiterOk;
     private volatile boolean focusDirty = true, taskEvents = true;
     private long lastFocusQuery;
-    /** Strong reference to the in-flight capture listener (see capture()). */
-    private volatile Object pendingListener;
+    private volatile String frameSize = "", readPath = "";
     /** Captures take ~13-15 ms (worst seen 56 ms). SurfaceFlinger silently drops ~1 in 3000 requests
      *  (no reply, nothing logged), so give up quickly: a lost one then costs less than HyperHDR smoothing (150 ms). */
     private static final int CAPTURE_TIMEOUT_MS = 120;
@@ -79,13 +78,13 @@ public final class Main {
 
         // No shutdown hook: ART does not run Java shutdown hooks on SIGTERM. If the bridge dies, its frames
         // expire after FRAME_DURATION_MS and the LibreELEC watchdog sees the lease connection vanish.
-        vsync.start();
         Thread cap = new Thread(this::captureLoop, "hb-capture");
         cap.setDaemon(true);
         cap.start();
 
         long lastStatus = 0, lastReport = 0;
         State reportedState = null;
+        String reportedApp = "";
         while (true) {
             try {
                 cfg.reloadIfChanged();
@@ -96,9 +95,10 @@ public final class Main {
                     Log.i("state " + state + " -> " + want + " (focus " + lastPkg + ")");
                     state = want;
                 }
-                if (want != reportedState || now - lastReport > 2_000) {   // TV state -> tvled arbiter
-                    arbiterOk = hyper.reportState(want.name());
-                    reportedState = want; lastReport = now;
+                String app = lastPkg;
+                if (want != reportedState || !app.equals(reportedApp) || now - lastReport > 2_000) {   // -> tvled arbiter
+                    arbiterOk = hyper.reportState(want.name(), app);
+                    reportedState = want; reportedApp = app; lastReport = now;
                 }
                 if (now - lastStatus > 5_000) { writeStatus(); lastStatus = now; }
             } catch (Throwable t) {
@@ -148,8 +148,8 @@ public final class Main {
         byte[] prev = null;
         int[] px = null;
         float scaleX = 0, scaleY = 0;
-        int sameCount = 0;
-        long lastSend = 0, winStart = System.currentTimeMillis(), winFrames = 0;
+        int sameCount = 0, wantW = 0, wantH = 0;
+        long lastSend = 0, winStart = System.currentTimeMillis(), winFrames = 0, nextDue = 0;
         long winCapNs = 0, winCapMaxNs = 0, winCaps = 0, winGapMaxMs = 0;
         boolean streaming = false;
         while (true) {
@@ -161,107 +161,145 @@ public final class Main {
                     if (streaming) { hyper.clearPriority(); streaming = false; }
                     long nowMs = System.currentTimeMillis();
                     if (nowMs - lastSend > 2000) { hyper.keepAlive(); lastSend = nowMs; }
-                    vsync.pause();
                     Thread.sleep(200);
+                    nextDue = 0;
                     continue;
                 }
                 streaming = true;
-                if (scaleX == 0) {                              // learn display size once
-                    Bitmap probe = capture(0.05f, 0.05f);
+                if (scaleX == 0 || wantW != cfg.width || wantH != cfg.height) {   // learn display size (and on resize)
+                    ScreenCapture.ScreenshotHardwareBuffer probe = capture(0.05f, 0.05f);
                     if (probe == null) { Thread.sleep(500); continue; }
-                    float dispW = probe.getWidth() / 0.05f, dispH = probe.getHeight() / 0.05f;
-                    probe.recycle();
-                    scaleX = cfg.width / dispW; scaleY = cfg.height / dispH;
+                    android.hardware.HardwareBuffer pb = probe.getHardwareBuffer();
+                    float dispW = pb.getWidth() / 0.05f, dispH = pb.getHeight() / 0.05f;
+                    pb.close();
+                    wantW = cfg.width; wantH = cfg.height;
+                    scaleX = wantW / dispW; scaleY = wantH / dispH;
                     Log.i("display ~" + Math.round(dispW) + "x" + Math.round(dispH) + ", capture scale " + scaleX + "x" + scaleY);
                 }
                 long c0 = System.nanoTime();
-                Bitmap bmp = capture(scaleX, scaleY);
+                ScreenCapture.ScreenshotHardwareBuffer sb = capture(scaleX, scaleY);
                 long capNs = System.nanoTime() - c0;
                 winCapNs += capNs; winCaps++; if (capNs > winCapMaxNs) winCapMaxNs = capNs;
-                if (bmp == null) { Thread.sleep(10); continue; }
-                int w = bmp.getWidth(), h = bmp.getHeight();
-                if (msg == null || msg.width != w || msg.height != h) {
-                    msg = Flat.image(w, h, FRAME_DURATION_MS); px = new int[w * h]; prev = new byte[w * h * 3];
-                    Log.i("frame size " + w + "x" + h);
-                }
-                bmp.getPixels(px, 0, w, 0, 0, w, h);
-                bmp.recycle();
-                // "changed" = any channel moved more than change_threshold since the last SENT frame, so
-                // capture noise on a static picture is not sent, while slow drifts still accumulate and go out
-                boolean changed = false;
-                int thr = cfg.changeThreshold;
-                byte[] f = msg.frame; int o = msg.pixelOffset;
-                for (int i = 0, j = 0; i < px.length; i++, j += 3) {
-                    int p = px[i];
-                    int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
-                    if (!changed && (Math.abs(r - (prev[j] & 255)) > thr || Math.abs(g - (prev[j + 1] & 255)) > thr
-                            || Math.abs(b - (prev[j + 2] & 255)) > thr)) changed = true;
-                    f[o + j] = (byte) r; f[o + j + 1] = (byte) g; f[o + j + 2] = (byte) b;
-                }
-                if (changed) System.arraycopy(f, o, prev, 0, prev.length);
+                if (sb == null) { Thread.sleep(10); continue; }
+                android.hardware.HardwareBuffer hb = sb.getHardwareBuffer();
+                boolean changed;
+                try {
+                    int w = hb.getWidth(), h = hb.getHeight();
+                    if (msg == null || msg.width != w || msg.height != h) {
+                        msg = Flat.image(w, h, FRAME_DURATION_MS); prev = new byte[w * h * 3]; px = null;
+                        frameSize = w + "x" + h;
+                        Log.i("frame size " + frameSize);
+                    }
+                    int r = Native.ok ? Native.frame(hb, msg.frame, msg.pixelOffset, prev, cfg.changeThreshold) : -9;
+                    if (r < 0 && Native.ok) { Native.ok = false; Log.w("native frame read failed (" + r + "), using Bitmap copies"); }
+                    if (r >= 0) { changed = r == 1; readPath = "native"; }
+                    else {                                       // slow path: HWUI readback into a software bitmap
+                        if (px == null) px = new int[w * h];
+                        changed = bitmapFrame(sb, px, msg, prev, w, h);
+                        readPath = "bitmap";
+                    }
+                } finally { hb.close(); }
                 long nowMs = System.currentTimeMillis();
                 sameCount = changed ? 0 : sameCount + 1;
                 if (changed || nowMs - lastSend > 2000) {      // unchanged frames: only a 2 s keep-alive
-                    hyper.send(f);
+                    hyper.send(msg.frame);
                     if (lastSend != 0 && sameCount == 0) winGapMaxMs = Math.max(winGapMaxMs, nowMs - lastSend);
                     lastSend = nowMs; framesSent++; winFrames++;
                 } else framesSkipped++;
                 if (nowMs - winStart >= 5000) {
                     curFps = winFrames * 1000f / (nowMs - winStart);
-                    timing = String.format("capture avg %.1f ms, max %.1f ms; longest gap between sent frames %d ms",
+                    timing = String.format(Locale.US, "capture avg %.1f ms, max %.1f ms; longest gap between sent frames %d ms",
                             winCaps == 0 ? 0 : winCapNs / 1e6 / winCaps, winCapMaxNs / 1e6, winGapMaxMs);
                     if (winCapMaxNs > 100_000_000L || winGapMaxMs > 200) Log.w("slow window: " + timing);
                     winFrames = 0; winStart = nowMs; winCapNs = 0; winCapMaxNs = 0; winCaps = 0; winGapMaxMs = 0;
                 }
-                int rate = sameCount >= cfg.fps ? cfg.idleFps : cfg.fps;   // ~1 s static -> idle rate
-                vsync.awaitTick(1_000_000_000L / rate, cfg.vsyncSync);          // next capture on a display refresh
+                // fixed-cadence timer (no drift); ~1 s of static picture -> idle rate
+                long period = 1_000_000_000L / (sameCount >= cfg.fps ? cfg.idleFps : cfg.fps);
+                long t = System.nanoTime();
+                nextDue = (nextDue == 0 || t - nextDue > period) ? t + period : nextDue + period;
+                for (long wait; (wait = nextDue - System.nanoTime()) > 0; ) LockSupport.parkNanos(wait);
             } catch (Throwable t) {
                 lastError = t.toString();
                 Log.w("capture: " + t);
                 hyper.closeStream(); hyper.invalidate();
-                scaleX = 0; streaming = false;
+                scaleX = 0; streaming = false; nextDue = 0;
                 try { Thread.sleep(2000); } catch (InterruptedException ignored) {}
             }
         }
     }
 
+    /** Fallback when the native reader is unavailable: GPU readback into a software Bitmap (much costlier). */
+    private boolean bitmapFrame(ScreenCapture.ScreenshotHardwareBuffer sb, int[] px, Flat.ImageMsg msg, byte[] prev, int w, int h) {
+        Bitmap hwb = Bitmap.wrapHardwareBuffer(sb.getHardwareBuffer(), sb.getColorSpace());
+        Bitmap bmp = hwb == null ? null : hwb.copy(Bitmap.Config.ARGB_8888, false);
+        if (hwb != null) hwb.recycle();
+        if (bmp == null) return false;
+        bmp.getPixels(px, 0, w, 0, 0, w, h);
+        bmp.recycle();
+        // "changed" = any channel moved more than change_threshold since the last SENT frame, so capture noise
+        // on a static picture is not sent, while slow drifts still accumulate and go out
+        boolean changed = false;
+        int thr = cfg.changeThreshold;
+        byte[] f = msg.frame; int o = msg.pixelOffset;
+        for (int i = 0, j = 0; i < px.length; i++, j += 3) {
+            int p = px[i];
+            int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
+            if (!changed && (Math.abs(r - (prev[j] & 255)) > thr || Math.abs(g - (prev[j + 1] & 255)) > thr
+                    || Math.abs(b - (prev[j + 2] & 255)) > thr)) changed = true;
+            f[o + j] = (byte) r; f[o + j + 1] = (byte) g; f[o + j + 2] = (byte) b;
+        }
+        if (changed) System.arraycopy(f, o, prev, 0, prev.length);
+        return changed;
+    }
+
     private ScreenCapture.CaptureArgs args;
     private float argsX, argsY;
+    /** One long-lived listener: no per-frame allocations, and nothing for the GC to free mid-capture. */
+    private final Semaphore captured = new Semaphore(0);
+    private volatile ScreenCapture.ScreenshotHardwareBuffer reply;
+    /** Must stay strongly reachable: the native listener only holds a WEAK reference to this consumer, so once
+     *  the GC collects it every capture reply is dropped ("ScreenCaptureListenerWrapper consumer not alive"). */
+    private final java.util.function.Consumer<ScreenCapture.ScreenshotHardwareBuffer> onCapture = b -> {
+        ScreenCapture.ScreenshotHardwareBuffer old = reply;
+        reply = b;
+        if (old != null && old != b) closeQuietly(old);
+        captured.release();
+    };
+    private final ScreenCapture.ScreenCaptureListener listener = new ScreenCapture.ScreenCaptureListener(onCapture);
 
-    /** One GPU-scaled screenshot of display 0, read back into a small software bitmap. */
-    private Bitmap capture(float sx, float sy) throws Exception {
+    private static void closeQuietly(ScreenCapture.ScreenshotHardwareBuffer b) {
+        try { b.getHardwareBuffer().close(); } catch (Throwable ignored) {}
+    }
+
+    /** One GPU-scaled screenshot of display 0 (SurfaceFlinger waits for the GPU before replying). */
+    private ScreenCapture.ScreenshotHardwareBuffer capture(float sx, float sy) throws Exception {
         if (args == null || sx != argsX || sy != argsY) {            // reuse: built once per scale
             args = new ScreenCapture.CaptureArgs.Builder().setFrameScale(sx, sy).build();
             argsX = sx; argsY = sy;
         }
-        final CountDownLatch done = new CountDownLatch(1);
-        final AtomicReference<ScreenCapture.ScreenshotHardwareBuffer> ref = new AtomicReference<>();
-        // Keep the listener strongly reachable until the reply arrives: if it is garbage-collected while
-        // SurfaceFlinger is still rendering, its native callback is freed and the frame is silently lost
-        // (seen as a ~1 s stall every couple of minutes, matching GC cycles).
-        ScreenCapture.ScreenCaptureListener listener =
-                new ScreenCapture.ScreenCaptureListener(b -> { ref.set(b); done.countDown(); });
-        pendingListener = listener;
+        captured.drainPermits();                                     // forget a late reply to a timed-out request
+        ScreenCapture.ScreenshotHardwareBuffer stale = reply;
+        reply = null;
+        if (stale != null) closeQuietly(stale);
         wm.captureDisplay(0, args, listener);
-        boolean got = done.await(CAPTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
-        java.lang.ref.Reference.reachabilityFence(listener);
-        pendingListener = null;
-        if (!got || ref.get() == null) { lostCaptures++; return null; }
-        ScreenCapture.ScreenshotHardwareBuffer sb = ref.get();
-        Bitmap hw = Bitmap.wrapHardwareBuffer(sb.getHardwareBuffer(), sb.getColorSpace());
-        Bitmap sw = hw == null ? null : hw.copy(Bitmap.Config.ARGB_8888, false);
-        if (hw != null) hw.recycle();
-        sb.getHardwareBuffer().close();
-        return sw;
+        if (!captured.tryAcquire(CAPTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) { lostCaptures++; return null; }
+        ScreenCapture.ScreenshotHardwareBuffer b = reply;
+        reply = null;
+        if (b == null) lostCaptures++;
+        return b;
     }
 
-    private void writeStatus() {
-        String s = "state=" + state + "\nfocus=" + lastPkg + "\nhyperhdr=" + hyper.host()
-                + "\nconnected=" + hyper.streamOpen() + "\nsend_fps_5s=" + String.format("%.1f", curFps)
+    String statusText() {
+        return "state=" + state + "\nfocus=" + lastPkg + "\nhyperhdr=" + hyper.host()
+                + "\nconnected=" + hyper.streamOpen() + "\nsend_fps_5s=" + String.format(Locale.US, "%.1f", curFps)
                 + "\ntiming_5s=" + timing
                 + "\nframes_sent=" + framesSent + "\nframes_skipped_static=" + framesSkipped
                 + "\ncaptures_lost=" + lostCaptures + "\narbiter_reachable=" + arbiterOk
+                + "\nframe_size=" + frameSize + "\nread_path=" + readPath
                 + "\nlast_error=" + lastError + "\nupdated=" + new java.util.Date() + "\n";
-        try (Writer w = new FileWriter(STATUS)) { w.write(s); } catch (IOException ignored) {}
+    }
+
+    private void writeStatus() {
+        try (Writer w = new FileWriter(STATUS)) { w.write(statusText()); } catch (IOException ignored) {}
     }
 }

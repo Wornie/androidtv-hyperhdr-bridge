@@ -22,7 +22,7 @@ A few other annoyances come with it:
 
 ## What this does
 
-- **Lights from TV apps**: a small background service on the TV sends a tiny 64x36 picture of the screen to
+- **Lights from TV apps**: a small background service on the TV sends a tiny 96x54 picture of the screen to
   HyperHDR, 30 times a second, without slowing playback (tested: zero dropped frames).
 - **Follows what you're actually watching**: TV app, HDMI input, another input, or standby, and switches
   automatically. HDMI sources still use your existing capture card.

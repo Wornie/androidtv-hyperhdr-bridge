@@ -3,7 +3,7 @@
 ```mermaid
 flowchart LR
     subgraph TV["Android TV (rooted, Magisk)"]
-        B["android-bridge<br/>64x36 screen capture"]
+        B["android-bridge<br/>96x54 screen capture"]
     end
     subgraph BOX["HyperHDR host (any always-on Linux machine)"]
         H["HyperHDR"]
@@ -25,12 +25,15 @@ flowchart LR
 
 ## The bridge (on the TV)
 
-- Asks Android's compositor (SurfaceFlinger) for a **64x36 screenshot**, scaled down on the GPU, 30 times a second
+- Asks Android's compositor (SurfaceFlinger) for a **96x54 screenshot**, scaled down on the GPU, 30 times a second
   while the picture changes and 5 times a second when it is static. Unchanged frames are not sent.
+- Reads the screenshot buffer **in place** with a 3 KB native helper (SurfaceFlinger allocates it CPU-readable),
+  converting RGBA straight into the outgoing message and detecting changes in the same pass. No Bitmap, no GPU
+  readback, no per-frame allocations.
 - Streams the frames to HyperHDR's flatbuffers server at **priority 150**, above the HDMI capture card (240).
 - Works out what is on screen: an Android app, the HDMI input, another input, or screen off. Android tells it when
   the app in front changes (no polling); the active HDMI port comes from HDMI-CEC.
-- Reports that state to tvled every 2 seconds.
+- Reports that state, plus the foreground app's package, to tvled every 2 seconds and on every change.
 - Runs as root via `app_process` at the lowest CPU priority, so playback always comes first.
 
 HDMI inputs are drawn on a hardware video plane that screenshots cannot see, which is why HDMI sources use a
@@ -66,18 +69,26 @@ lights. TV-state reports are accepted only from the TV.
 
 ## Performance
 
-Measured on the development TV (Toshiba, MStar/MediaTek M7632, Android TV 14) with SmartTube playing:
+Measured on the development TV (Toshiba, MStar/MediaTek M7632, 4x Cortex-A55 @ 1.5 GHz, Android TV 14) with
+SmartTube playing 4K, 30 fps capture, CPU as a share of one core:
 
-| Capture rate | Display frames dropped | Extra CPU (of one core) |
+| Capture size | Bridge (v2.0) | Bridge (v1.4, Bitmap copies) |
 |---|---|---|
-| 15 fps | 0 | ~17 % |
-| 25 fps | 0 | ~22 % |
-| 30 fps (default) | 0 | ~29 % |
+| 64x36 | ~5 % | ~15 % |
+| 96x54 (default) | ~6 % | |
+| 128x72 | ~7 % | |
+| 160x90 | ~9 % | |
 
-Two alternatives were tried and rejected:
-- **Display-synced capture** (`vsync_sync`): more CPU for no visible gain at normal smoothing.
+SurfaceFlinger adds roughly 6 % of a core for rendering the screenshots, independent of the capture size. A
+capture takes about 8 ms. The bridge process runs 18 threads and about 60 MB PSS, most of which is the Android
+runtime itself.
+
+Alternatives tried and rejected:
+- **Display-synced capture** (Choreographer): more CPU for no visible gain at normal smoothing (removed in v2.0).
 - **A mirror virtual display**: cheaper for the bridge, but the compositor renders it inside its frame loop and
   dropped display frames.
+- **Copying the screenshot into a Bitmap** (v1.x): the GPU readback ran on a HWUI render thread with its own GL
+  context and was about half of the bridge's CPU time.
 
 ## Tests
 

@@ -30,9 +30,21 @@ flowchart LR
 
 - Asks Android's compositor (SurfaceFlinger) for a **96x54 screenshot**, scaled down on the GPU, 30 times a second
   while the picture changes and 5 times a second when it is static. Unchanged frames are not sent.
+- The screenshot API is internal and changed in almost every Android release, so the bridge picks the right one at
+  startup (shown as `capture_api` in the status):
+
+  | Android | API |
+  |---|---|
+  | 14, 15, 16 | `IWindowManager.captureDisplay` with a listener (its callback type changed in 15) |
+  | 12, 13 | `SurfaceControl.captureDisplay` (synchronous) |
+  | 10, 11 | `SurfaceControl.screenshotToBuffer` |
+
+  The app in front comes from `getFocusedRootTaskInfo` (12+) or `getFocusedStackInfo` (10-11).
 - Reads the screenshot buffer **in place** with a 3 KB native helper (SurfaceFlinger allocates it CPU-readable),
   converting RGBA straight into the outgoing message and detecting changes in the same pass. No Bitmap, no GPU
-  readback, no per-frame allocations.
+  readback, no per-frame allocations. Built for armeabi-v7a, arm64-v8a, x86 and x86_64; the bridge loads the one
+  matching its own process. If it can't be used (unusual pixel format, a driver that refuses CPU access), the
+  bridge falls back to a slower Bitmap copy automatically.
 - Streams the frames to HyperHDR's flatbuffers server at **priority 150**, above the HDMI capture card (240).
 - Works out what is on screen: an Android app, the HDMI input, another input, or screen off. Android tells it when
   the app in front changes (no polling); the active HDMI port comes from HDMI-CEC.

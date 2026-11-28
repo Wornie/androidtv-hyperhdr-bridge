@@ -1,20 +1,15 @@
 package com.hyperbridge;
 
-import android.app.ActivityTaskManager;
 import android.app.IActivityTaskManager;
-import android.content.ComponentName;
 import android.graphics.Bitmap;
+import android.hardware.HardwareBuffer;
 import android.hardware.hdmi.HdmiDeviceInfo;
 import android.hardware.hdmi.IHdmiControlService;
 import android.os.IPowerManager;
 import android.os.ServiceManager;
-import android.view.IWindowManager;
-import android.window.ScreenCapture;
 
 import java.io.*;
 import java.util.Locale;
-import java.util.concurrent.Semaphore;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
 /**
@@ -43,15 +38,11 @@ public final class Main {
     private volatile boolean arbiterOk;
     private volatile boolean focusDirty = true, taskEvents = true;
     private long lastFocusQuery;
-    private volatile String frameSize = "", readPath = "";
-    /** Captures take ~13-15 ms (worst seen 56 ms). SurfaceFlinger silently drops ~1 in 3000 requests
-     *  (no reply, nothing logged), so give up quickly: a lost one then costs less than HyperHDR smoothing (150 ms). */
-    private static final int CAPTURE_TIMEOUT_MS = 120;
+    private volatile String frameSize = "", readPath = "", captureApi = "";
 
     private IActivityTaskManager atm;
     private IPowerManager power;
     private IHdmiControlService hdmi;
-    private IWindowManager wm;
 
     public static void main(String[] args) throws Exception {
         new Main().run();
@@ -63,7 +54,6 @@ public final class Main {
         atm = IActivityTaskManager.Stub.asInterface(ServiceManager.getService("activity_task"));
         power = IPowerManager.Stub.asInterface(ServiceManager.getService("power"));
         hdmi = IHdmiControlService.Stub.asInterface(ServiceManager.getService("hdmi_control"));
-        wm = IWindowManager.Stub.asInterface(ServiceManager.getService("window"));
         try {   // be told when the front app changes instead of asking the system several times a second
             atm.registerTaskStackListener(new android.app.TaskStackListener() {
                 @Override public void onTaskStackChanged() { focusDirty = true; }
@@ -116,9 +106,7 @@ public final class Main {
         if (!taskEvents || focusDirty || now - lastFocusQuery > 5_000) {   // notification, or 5 s safety net
             focusDirty = false;
             lastFocusQuery = now;
-            ActivityTaskManager.RootTaskInfo ti = atm.getFocusedRootTaskInfo();
-            ComponentName top = ti == null ? null : ti.topActivity;
-            lastPkg = top == null ? "" : top.getPackageName();
+            lastPkg = Capture.focusedPackage(atm);
         }
         String pkg = lastPkg;
         if (cfg.overlayPackages.contains(pkg) && state != State.STARTING) return state;   // menus over the picture: keep
@@ -147,8 +135,8 @@ public final class Main {
         Flat.ImageMsg msg = null;
         byte[] prev = null;
         int[] px = null;
-        float scaleX = 0, scaleY = 0;
-        int sameCount = 0, wantW = 0, wantH = 0;
+        Capture.Backend cap = null;
+        int sameCount = 0;
         long lastSend = 0, winStart = System.currentTimeMillis(), winFrames = 0, nextDue = 0;
         long winCapNs = 0, winCapMaxNs = 0, winCaps = 0, winGapMaxMs = 0;
         boolean streaming = false;
@@ -166,22 +154,13 @@ public final class Main {
                     continue;
                 }
                 streaming = true;
-                if (scaleX == 0 || wantW != cfg.width || wantH != cfg.height) {   // learn display size (and on resize)
-                    ScreenCapture.ScreenshotHardwareBuffer probe = capture(0.05f, 0.05f);
-                    if (probe == null) { Thread.sleep(500); continue; }
-                    android.hardware.HardwareBuffer pb = probe.getHardwareBuffer();
-                    float dispW = pb.getWidth() / 0.05f, dispH = pb.getHeight() / 0.05f;
-                    pb.close();
-                    wantW = cfg.width; wantH = cfg.height;
-                    scaleX = wantW / dispW; scaleY = wantH / dispH;
-                    Log.i("display ~" + Math.round(dispW) + "x" + Math.round(dispH) + ", capture scale " + scaleX + "x" + scaleY);
-                }
+                if (cap == null) { cap = Capture.create(); captureApi = cap.name(); }
                 long c0 = System.nanoTime();
-                ScreenCapture.ScreenshotHardwareBuffer sb = capture(scaleX, scaleY);
+                Capture.Shot sb = cap.grab(cfg.width, cfg.height);
                 long capNs = System.nanoTime() - c0;
                 winCapNs += capNs; winCaps++; if (capNs > winCapMaxNs) winCapMaxNs = capNs;
-                if (sb == null) { Thread.sleep(10); continue; }
-                android.hardware.HardwareBuffer hb = sb.getHardwareBuffer();
+                if (sb == null) { lostCaptures++; Thread.sleep(10); continue; }
+                HardwareBuffer hb = sb.buffer;
                 boolean changed;
                 try {
                     int w = hb.getWidth(), h = hb.getHeight();
@@ -198,7 +177,7 @@ public final class Main {
                         changed = bitmapFrame(sb, px, msg, prev, w, h);
                         readPath = "bitmap";
                     }
-                } finally { hb.close(); }
+                } finally { sb.close(); }
                 long nowMs = System.currentTimeMillis();
                 sameCount = changed ? 0 : sameCount + 1;
                 if (changed || nowMs - lastSend > 2000) {      // unchanged frames: only a 2 s keep-alive
@@ -222,15 +201,15 @@ public final class Main {
                 lastError = t.toString();
                 Log.w("capture: " + t);
                 hyper.closeStream(); hyper.invalidate();
-                scaleX = 0; streaming = false; nextDue = 0;
+                cap = null; streaming = false; nextDue = 0;
                 try { Thread.sleep(2000); } catch (InterruptedException ignored) {}
             }
         }
     }
 
     /** Fallback when the native reader is unavailable: GPU readback into a software Bitmap (much costlier). */
-    private boolean bitmapFrame(ScreenCapture.ScreenshotHardwareBuffer sb, int[] px, Flat.ImageMsg msg, byte[] prev, int w, int h) {
-        Bitmap hwb = Bitmap.wrapHardwareBuffer(sb.getHardwareBuffer(), sb.getColorSpace());
+    private boolean bitmapFrame(Capture.Shot sb, int[] px, Flat.ImageMsg msg, byte[] prev, int w, int h) {
+        Bitmap hwb = Bitmap.wrapHardwareBuffer(sb.buffer, (android.graphics.ColorSpace) sb.colorSpace);
         Bitmap bmp = hwb == null ? null : hwb.copy(Bitmap.Config.ARGB_8888, false);
         if (hwb != null) hwb.recycle();
         if (bmp == null) return false;
@@ -252,50 +231,13 @@ public final class Main {
         return changed;
     }
 
-    private ScreenCapture.CaptureArgs args;
-    private float argsX, argsY;
-    /** One long-lived listener: no per-frame allocations, and nothing for the GC to free mid-capture. */
-    private final Semaphore captured = new Semaphore(0);
-    private volatile ScreenCapture.ScreenshotHardwareBuffer reply;
-    /** Must stay strongly reachable: the native listener only holds a WEAK reference to this consumer, so once
-     *  the GC collects it every capture reply is dropped ("ScreenCaptureListenerWrapper consumer not alive"). */
-    private final java.util.function.Consumer<ScreenCapture.ScreenshotHardwareBuffer> onCapture = b -> {
-        ScreenCapture.ScreenshotHardwareBuffer old = reply;
-        reply = b;
-        if (old != null && old != b) closeQuietly(old);
-        captured.release();
-    };
-    private final ScreenCapture.ScreenCaptureListener listener = new ScreenCapture.ScreenCaptureListener(onCapture);
-
-    private static void closeQuietly(ScreenCapture.ScreenshotHardwareBuffer b) {
-        try { b.getHardwareBuffer().close(); } catch (Throwable ignored) {}
-    }
-
-    /** One GPU-scaled screenshot of display 0 (SurfaceFlinger waits for the GPU before replying). */
-    private ScreenCapture.ScreenshotHardwareBuffer capture(float sx, float sy) throws Exception {
-        if (args == null || sx != argsX || sy != argsY) {            // reuse: built once per scale
-            args = new ScreenCapture.CaptureArgs.Builder().setFrameScale(sx, sy).build();
-            argsX = sx; argsY = sy;
-        }
-        captured.drainPermits();                                     // forget a late reply to a timed-out request
-        ScreenCapture.ScreenshotHardwareBuffer stale = reply;
-        reply = null;
-        if (stale != null) closeQuietly(stale);
-        wm.captureDisplay(0, args, listener);
-        if (!captured.tryAcquire(CAPTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) { lostCaptures++; return null; }
-        ScreenCapture.ScreenshotHardwareBuffer b = reply;
-        reply = null;
-        if (b == null) lostCaptures++;
-        return b;
-    }
-
     String statusText() {
         return "state=" + state + "\nfocus=" + lastPkg + "\nhyperhdr=" + hyper.host()
                 + "\nconnected=" + hyper.streamOpen() + "\nsend_fps_5s=" + String.format(Locale.US, "%.1f", curFps)
                 + "\ntiming_5s=" + timing
                 + "\nframes_sent=" + framesSent + "\nframes_skipped_static=" + framesSkipped
                 + "\ncaptures_lost=" + lostCaptures + "\narbiter_reachable=" + arbiterOk
-                + "\nframe_size=" + frameSize + "\nread_path=" + readPath
+                + "\nframe_size=" + frameSize + "\nread_path=" + readPath + "\ncapture_api=" + captureApi
                 + "\nlast_error=" + lastError + "\nupdated=" + new java.util.Date() + "\n";
     }
 

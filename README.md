@@ -77,7 +77,7 @@ off).
 
 | Part | Requirement |
 |---|---|
-| **TV** | Android TV / Google TV 14, **rooted with Magisk**. Developed on a Toshiba (Vestel) TV; other brands may need one setting changed |
+| **TV** | Android TV / Google TV 10 to 16, 32- or 64-bit, **rooted with Magisk**. Developed and tested on a Toshiba (Vestel) Android TV 14; other versions follow the Android sources but are untested so far (reports welcome). Other brands may need one setting changed |
 | **HyperHDR host** | An always-on Linux machine running HyperHDR and Python 3, e.g. a Raspberry Pi or mini PC (it can also be your media player, as on the development setup: LibreELEC) |
 | **LEDs** | Any strip and controller HyperHDR supports. WLED or Hyperk controllers additionally get Alexa brightness control during ambilight |
 | **For HDMI sources** (optional) | An HDMI splitter and a USB capture card, the usual HyperHDR setup |
@@ -115,8 +115,9 @@ Full guide: [docs/install.md](docs/install.md). Architecture, rules and measurem
 - Needs **root** on the TV (it uses Android's internal screen-capture API).
 - **DRM-protected video** (e.g. Netflix) captures as black, as with any screenshot.
 - HDMI inputs can't be captured on the TV itself, which is why HDMI sources use a capture card.
-- Built and tested on one TV model (Android TV 14, MStar/MediaTek); the HDMI-input detection is set for MediaTek
-  TVs by default and is configurable for others.
+- Tested on one TV model (Android TV 14, MStar/MediaTek). Android 10-13 and 15-16 use the matching internal
+  screenshot API for each version but have not been tried on real hardware yet. The HDMI-input detection is set for
+  MediaTek TVs by default and is configurable for others.
 - The Alexa side, like any Hue bridge, has no password: anything on your home network can control the lights.
 
 ## Credits

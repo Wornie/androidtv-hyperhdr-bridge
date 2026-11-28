@@ -84,7 +84,7 @@ The provided unit already follows both rules.
 
 ## 3. TV: the bridge (Magisk module)
 
-Needs a rooted Android TV 14 with Magisk, and ADB over the network enabled.
+Needs a rooted Android TV / Google TV 10 to 16 (32- or 64-bit) with Magisk, and ADB over the network enabled.
 
 ### Build
 You need a JDK (11+), Python 3, and Google's d8 compiler, shipped as `r8.jar`
@@ -95,10 +95,10 @@ cd android-bridge
 R8_JAR=/path/to/r8.jar ./build.sh        # -> build/hyperhdr-bridge-<version>.zip
 ```
 
-The module also contains a tiny native library (`module/lib/armeabi-v7a/libhbnative.so`, prebuilt and committed)
-that reads screenshots straight from the GPU buffer. To rebuild it you need a clang that targets 32-bit Android ARM,
-e.g. the NDK's or `zig cc` (`pip install ziglang`), plus the NDK stub libraries: see `native/build.sh`. Without the
-library the bridge still works, using a slower Bitmap copy.
+The module also contains a tiny native library (`module/lib/<abi>/libhbnative.so` for armeabi-v7a, arm64-v8a, x86
+and x86_64, prebuilt and committed) that reads screenshots straight from the GPU buffer. To rebuild it you only need
+a clang that can target Android, e.g. `zig cc` (`pip install ziglang`): `CC="zig cc" ./native/build.sh`. No NDK or
+device libraries are needed. Without the library the bridge still works, using a slower Bitmap copy.
 
 Every push also builds the module on GitHub Actions; you can download the zip from the latest
 [CI run](https://github.com/Wornie/androidtv-hyperhdr-bridge/actions/workflows/ci.yml) (artifact
